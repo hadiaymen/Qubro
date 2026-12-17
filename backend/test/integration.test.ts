@@ -117,7 +117,7 @@ describe('health + session lifecycle', () => {
 describe('node registration', () => {
   it('joins a node and lists it', async () => {
     const session = await createSession(t.api);
-    const { nodeId, deduped } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId, deduped } = await joinNode(t, session, 'phone-1');
     expect(deduped).toBe(false);
     const res = await t.api
       .get(`/api/sessions/${session.id}/nodes`)
@@ -130,8 +130,8 @@ describe('node registration', () => {
 
   it('duplicate registration returns the same node (one record)', async () => {
     const session = await createSession(t.api);
-    const first = await joinNode(t.api, session, 'phone-1');
-    const second = await joinNode(t.api, session, 'phone-1');
+    const first = await joinNode(t, session, 'phone-1');
+    const second = await joinNode(t, session, 'phone-1');
     expect(second.nodeId).toBe(first.nodeId);
     expect(second.deduped).toBe(true);
     const count = await t.server.prisma.node.count({ where: { sessionId: session.id } });
@@ -152,7 +152,7 @@ describe('node registration', () => {
 
   it('heartbeat updates lastHeartbeat and requires the join token', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     await t.server.prisma.node.update({
       where: { id: nodeId },
       data: { lastHeartbeat: new Date(Date.now() - 60_000), status: 'offline' },
@@ -183,7 +183,7 @@ describe('task engine over REST', () => {
 
   it('assigns a task to a joined node; claim + correct result completes it', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     const body = taskBody(session.id, 100);
     const created = await t.api
       .post('/api/tasks')
@@ -223,7 +223,7 @@ describe('task engine over REST', () => {
 
   it('rejects a result from a node the task is not assigned to', async () => {
     const session = await createSession(t.api);
-    const a = await joinNode(t.api, session, 'phone-a');
+    const a = await joinNode(t, session, 'phone-a');
     const body = taskBody(session.id, 50);
     const created = await t.api
       .post('/api/tasks')
@@ -231,15 +231,15 @@ describe('task engine over REST', () => {
       .send(body)
       .expect(201);
     expect(created.body.task.nodeId).toBe(a.nodeId);
-    const b = await joinNode(t.api, session, 'phone-b');
+    const b = await joinNode(t, session, 'phone-b');
     const result = await correctResult(b.nodeId, session.joinToken, body);
     await t.api.post(`/api/tasks/${created.body.task.id}/result`).send(result).expect(403);
   });
 
   it('invalid result requeues to a different node, which can then complete it', async () => {
     const session = await createSession(t.api);
-    const a = await joinNode(t.api, session, 'phone-a');
-    const b = await joinNode(t.api, session, 'phone-b');
+    const a = await joinNode(t, session, 'phone-a');
+    const b = await joinNode(t, session, 'phone-b');
     const body = taskBody(session.id, 50);
     const created = await t.api
       .post('/api/tasks')
@@ -271,7 +271,7 @@ describe('task engine over REST', () => {
     // nodes (duplicate task:assigned activity rows, retry 0) and batches
     // were duplicate-executed.
     const session = await createSession(t.api); // balanced: 2 tasks/node
-    for (let i = 0; i < 5; i++) await joinNode(t.api, session, `phone-${i}`);
+    for (let i = 0; i < 5; i++) await joinNode(t, session, `phone-${i}`);
 
     const taskCount = 9;
     const created = await Promise.all(
@@ -312,7 +312,7 @@ describe('task engine over REST', () => {
 
   it('respects the Low resource-mode concurrency cap', async () => {
     const session = await createSession(t.api, { resourceMode: 'low' });
-    await joinNode(t.api, session, 'phone-1');
+    await joinNode(t, session, 'phone-1');
     const first = await t.api
       .post('/api/tasks')
       .set('x-host-token', session.hostToken)
@@ -330,7 +330,7 @@ describe('task engine over REST', () => {
 
   it('deleting a node requeues its unfinished tasks to remaining nodes', async () => {
     const session = await createSession(t.api);
-    const a = await joinNode(t.api, session, 'phone-a');
+    const a = await joinNode(t, session, 'phone-a');
     const body = taskBody(session.id, 50);
     const created = await t.api
       .post('/api/tasks')
@@ -338,7 +338,7 @@ describe('task engine over REST', () => {
       .send(body)
       .expect(201);
     expect(created.body.task.nodeId).toBe(a.nodeId);
-    const b = await joinNode(t.api, session, 'phone-b');
+    const b = await joinNode(t, session, 'phone-b');
 
     await t.api
       .delete(`/api/nodes/${a.nodeId}`)
@@ -356,7 +356,7 @@ describe('task engine over REST', () => {
 
   it('fails a task after the retry cap and surfaces it as failed', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     const created = await t.api
       .post('/api/tasks')
       .set('x-host-token', session.hostToken)
@@ -377,7 +377,7 @@ describe('task engine over REST', () => {
 
   it('ack timeout requeues an unacknowledged task', async () => {
     const session = await createSession(t.api);
-    await joinNode(t.api, session, 'phone-1');
+    await joinNode(t, session, 'phone-1');
     process.env.TASK_ACK_TIMEOUT_MS = '300';
     try {
       const created = await t.api
@@ -400,7 +400,7 @@ describe('task engine over REST', () => {
 
   it('writes activity log rows for session/node/task transitions', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     const body = taskBody(session.id, 10);
     const created = await t.api
       .post('/api/tasks')

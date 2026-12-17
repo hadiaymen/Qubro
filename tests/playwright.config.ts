@@ -9,9 +9,11 @@ import { defineConfig, devices } from '@playwright/test';
  * `npm run build --workspace=@qubro/shared`, and `backend/.env` with a
  * DATABASE_URL for the local Postgres.
  *
- * baseURL must be exactly http://localhost:5173 — the backend CORS origin
- * (FRONTEND_URL in backend/.env) is pinned to it, and the QR join URL is
- * built from window.location.origin.
+ * The browser automation opens http://localhost:5173, while explicit LAN
+ * configuration makes the QR encode http://192.168.1.100:5173. That proves
+ * the phone QR is not localhost without pretending this VM owns that LAN
+ * address; specs transform only the origin back to localhost to open the
+ * same join path in simulated mobile contexts.
  */
 export default defineConfig({
   testDir: './e2e',
@@ -48,15 +50,29 @@ export default defineConfig({
       // Real backend entry point (no watch mode, so Playwright can stop it).
       command: 'npx tsx src/server.ts',
       cwd: '../backend',
+      env: {
+        ...process.env,
+        HOST: '0.0.0.0',
+        FRONTEND_URL: 'http://localhost:5173',
+        LAN_FRONTEND_URL: 'http://192.168.1.100:5173',
+        LAN_BACKEND_URL: 'http://192.168.1.100:4000',
+        ALLOW_LAN_ORIGINS: 'true',
+      },
       url: 'http://localhost:4000/api/health',
-      reuseExistingServer: true,
+      reuseExistingServer: false,
       timeout: 60_000,
     },
     {
-      command: 'npx vite --host localhost --port 5173 --strictPort',
+      command: 'npx vite --host 0.0.0.0 --port 5173 --strictPort',
       cwd: '../frontend',
+      env: {
+        ...process.env,
+        VITE_API_URL: 'http://localhost:4000',
+        VITE_WS_URL: 'http://localhost:4000',
+        VITE_LAN_FRONTEND_URL: 'http://192.168.1.100:5173',
+      },
       url: 'http://localhost:5173',
-      reuseExistingServer: true,
+      reuseExistingServer: false,
       timeout: 60_000,
     },
   ],

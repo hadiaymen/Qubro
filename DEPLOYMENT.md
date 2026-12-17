@@ -139,3 +139,21 @@ Tests: `npm test` (workspaces), Playwright E2E in `tests/`
   change.
 - **Source:** snapshot pushes are ordinary commits on `main`; revert the
   commit on GitHub (web UI) and Render redeploys the reverted state (frontend needs a manual redeploy until Git-linking is enabled).
+
+## QR origin configuration
+
+Production must keep these origins aligned and must not mix localhost/LAN
+values into the public deployment:
+
+- Frontend QR origin: `https://qubro.vercel.app`
+- Backend API/WebSocket origin: `https://qubro-backend.onrender.com`
+- Render env: `FRONTEND_URL`, `PUBLIC_FRONTEND_URL`, and
+  `PUBLIC_BACKEND_URL` as declared in `render.yaml`; `ALLOW_LAN_ORIGINS=false`
+  in production.
+- Vercel env: `VITE_API_URL` and `VITE_WS_URL` point to the Render backend;
+  `VITE_FRONTEND_URL`, if set, is `https://qubro.vercel.app`.
+
+If the backend is down or `DATABASE_URL` is missing, session creation fails
+before a token exists, so the UI shows an explicit creating/error state rather
+than a placeholder QR. `www.qudronodes.vercel.app` is not an active verified
+QUBRO domain and must not be encoded into QR codes.

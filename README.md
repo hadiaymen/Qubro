@@ -33,9 +33,23 @@ npm run dev:frontend        # frontend on :5173
 
 ## Docs
 
-- `SPEC-V2.md` — current specification (authority)
-- `SPEC.md` — original specification
+- `SPEC-V3.md` / `SPEC-V4-QR-BUGFIX.md` — latest verification and QR
+  pairing specifications
+- `SPEC-V2.md` / `SPEC.md` — earlier specifications
 - `PLAN.md` — implementation plan
 - `ARCHITECTURE.md` — system architecture
 - `DEPLOYMENT.md` — deployment guide
-- `REPORT.md` — engineering report
+- `REPORT-V3.md` — latest engineering verification report
+- `REPORT-V2.md` / `REPORT.md` — earlier engineering reports
+
+## QR / LAN phone testing
+
+Production QR codes encode `https://qubro.vercel.app/join/<sessionId>.<joinToken>`
+only after the backend has created a real session and issued a real token.
+They never encode localhost. For local phone testing, run the frontend and
+backend on `0.0.0.0`, open the dashboard through the computer's real LAN IPv4
+address (for example `http://192.168.1.100:5173`), or set
+`LAN_FRONTEND_URL`/`LAN_BACKEND_URL` on the backend and
+`VITE_LAN_FRONTEND_URL`/`VITE_LAN_BACKEND_URL` on the frontend. The phone and
+computer must be on the same network. `GET /api/network-info` reports the
+origins the backend will use; it does not trust forwarded host headers.

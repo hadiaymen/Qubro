@@ -27,7 +27,11 @@ export interface ModelState {
 export interface QubroState {
   socketStatus: SocketStatus;
   session: SessionInfo | null;
+  /** Stored session id used to restore the host session after reload. */
+  sessionId: string | null;
   joinToken: string | null;
+  /** Exact phone-reachable joining URL returned/validated at creation. */
+  joinUrl: string | null;
   /** Host token (needed for task creation / revocation / host socket auth). */
   hostToken: string | null;
   nodes: NodeInfo[];
@@ -42,7 +46,7 @@ export interface QubroState {
   resourceMode: ResourceMode;
   settings: { autoRequeue: boolean; showCompletedTasks: boolean };
   setSocketStatus: (s: SocketStatus) => void;
-  setSession: (s: SessionInfo | null, joinToken?: string | null, hostToken?: string | null) => void;
+  setSession: (s: SessionInfo | null, joinToken?: string | null, hostToken?: string | null, joinUrl?: string | null) => void;
   setNodes: (n: NodeInfo[]) => void;
   upsertNode: (n: NodeInfo) => void;
   removeNode: (id: string) => void;
@@ -71,7 +75,7 @@ export interface QubroState {
 let activitySeq = 0;
 
 const TOKEN_KEY = 'qubro-host-tokens';
-interface StoredTokens { sessionId: string; joinToken: string; hostToken: string }
+interface StoredTokens { sessionId: string; joinToken: string; hostToken: string; joinUrl?: string | null }
 function loadStoredTokens(): StoredTokens | null {
   try {
     const raw = sessionStorage.getItem(TOKEN_KEY);
@@ -93,7 +97,9 @@ const storedTokens = loadStoredTokens();
 export const useQubro = create<QubroState>()((set) => ({
   socketStatus: 'disconnected',
   session: null,
+  sessionId: storedTokens?.sessionId ?? null,
   joinToken: storedTokens?.joinToken ?? null,
+  joinUrl: storedTokens?.joinUrl ?? null,
   hostToken: storedTokens?.hostToken ?? null,
   nodes: [],
   tasks: [],
@@ -105,7 +111,7 @@ export const useQubro = create<QubroState>()((set) => ({
   resourceMode: 'balanced',
   settings: { autoRequeue: true, showCompletedTasks: true },
   setSocketStatus: (socketStatus) => set({ socketStatus }),
-  setSession: (session, joinToken, hostToken) =>
+  setSession: (session, joinToken, hostToken, joinUrl) =>
     set((s) => {
       if (!session) {
         // Revoked/ended: clear tokens AND session-scoped state. (Previously
@@ -115,7 +121,9 @@ export const useQubro = create<QubroState>()((set) => ({
         saveStoredTokens(null);
         return {
           session: null,
+          sessionId: null,
           joinToken: null,
+          joinUrl: null,
           hostToken: null,
           nodes: [],
           tasks: [],
@@ -127,15 +135,20 @@ export const useQubro = create<QubroState>()((set) => ({
       // Tokens not passed in are preserved (e.g. refetching session data).
       const jt = joinToken ?? s.joinToken;
       const ht = hostToken ?? s.hostToken;
-      if (jt && ht) saveStoredTokens({ sessionId: session.id, joinToken: jt, hostToken: ht });
+      const changedSession = s.session !== null && s.session.id !== session.id;
+      const storedForThisSession = s.sessionId === session.id;
+      const ju = joinUrl !== undefined ? joinUrl : changedSession ? null : storedForThisSession ? s.joinUrl : null;
+      if (jt && ht) saveStoredTokens({ sessionId: session.id, joinToken: jt, hostToken: ht, joinUrl: ju });
       // A different session must not inherit the previous session's nodes,
       // tasks, payloads, results or reconstructed output — otherwise the
       // dashboard/results present stale state as the new session's.
-      const changed = s.session !== null && s.session.id !== session.id;
-      if (!changed) return { session, joinToken: jt, hostToken: ht };
+      const changed = changedSession;
+      if (!changed) return { session, sessionId: session.id, joinToken: jt, joinUrl: ju, hostToken: ht };
       return {
         session,
+        sessionId: session.id,
         joinToken: jt,
+        joinUrl: ju,
         hostToken: ht,
         nodes: [],
         tasks: [],
@@ -199,6 +212,6 @@ export const useQubro = create<QubroState>()((set) => ({
     ),
   resetSession: () => {
     saveStoredTokens(null);
-    set({ session: null, joinToken: null, hostToken: null, nodes: [], tasks: [], taskPayloads: {}, results: {} });
+    set({ session: null, sessionId: null, joinToken: null, joinUrl: null, hostToken: null, nodes: [], tasks: [], taskPayloads: {}, results: {} });
   },
 }));

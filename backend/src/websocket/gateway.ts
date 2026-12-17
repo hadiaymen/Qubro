@@ -8,10 +8,12 @@ import { SocketRateLimiter } from '../middleware/rateLimit.js';
 import {
   socketClaimSchema,
   socketHeartbeatSchema,
+  socketFailTaskSchema,
   socketProgressSchema,
   socketSubmitResultSchema,
 } from '../middleware/validation.js';
 import { verifyToken } from '../utils/tokens.js';
+import { isAllowedOrigin } from '../utils/network.js';
 import type { ActivityService } from '../services/activity.js';
 import type { Emitter } from '../services/emitter.js';
 import type { NodeService } from '../services/nodeService.js';
@@ -48,7 +50,7 @@ export function createGateway(
   deps: GatewayDeps,
 ): { io: Server; emitter: Emitter } {
   const io = new Server(httpServer, {
-    cors: { origin: env.frontendUrl, methods: ['GET', 'POST'] },
+    cors: { origin: (origin, callback) => callback(null, isAllowedOrigin(origin)), methods: ['GET', 'POST'] },
     maxHttpBufferSize: 10 * 1024 * 1024,
   });
 
@@ -73,7 +75,7 @@ export function createGateway(
       // foreign origin must be rejected explicitly. Non-browser clients
       // send no Origin and are authenticated by token below.
       const origin = socket.handshake.headers.origin;
-      if (origin && origin.replace(/\/+$/, '') !== env.frontendUrl) {
+      if (origin && !isAllowedOrigin(origin)) {
         return next(new Error('unauthorized: origin not allowed'));
       }
       const auth = socket.handshake.auth as {
@@ -157,14 +159,16 @@ export function createGateway(
       void socket.join(nodeRoom(nodeId));
       deps.nodes.attachSocket(nodeId, socket.id);
       void (async () => {
+        // Initial heartbeat after authenticated socket connection is the
+        // exact moment the node becomes online/joined.
         await deps.nodes.heartbeat(nodeId);
-        const node = await deps.prisma.node.findUnique({ where: { id: nodeId } });
-        if (node) {
-          emitter.toSession(data.sessionId, SocketEvents.nodeJoined, {
-            node: deps.nodes.toNodeInfo(node),
-          });
-        }
+        const node = await deps.nodes.getNodeInfo(nodeId);
+        await deps.activity.log(data.sessionId, 'node:joined', `node ${nodeId} joined (${node.deviceLabel})`);
+        emitter.toSession(data.sessionId, SocketEvents.nodeJoined, { node });
         await deps.tasks.dispatchPending(data.sessionId);
+        emitter.toSession(data.sessionId, SocketEvents.nodeUpdated, {
+          node: await deps.nodes.getNodeInfo(nodeId),
+        });
       })().catch((err) => console.error('[qubro] node connect handling failed', err));
 
       socket.on(
@@ -176,8 +180,13 @@ export function createGateway(
             deps.nodes.recordLatency(nodeId, parsed.data.latencyMs);
           }
           const { cameOnline } = await deps.nodes.heartbeat(nodeId);
-          socket.emit('node:heartbeat:ack', { at: new Date().toISOString() });
-          if (cameOnline) await deps.tasks.dispatchPending(data.sessionId);
+          socket.emit(SocketEvents.heartbeatAck, { at: new Date().toISOString(), nodeId });
+          if (cameOnline) {
+            emitter.toSession(data.sessionId, SocketEvents.nodeJoined, {
+              node: await deps.nodes.getNodeInfo(nodeId),
+            });
+            await deps.tasks.dispatchPending(data.sessionId);
+          }
         }),
       );
 
@@ -214,7 +223,25 @@ export function createGateway(
             checksum: parsed.data.checksum,
             data: parsed.data.data,
           });
-          socket.emit('task:result:ack', result);
+          socket.emit(SocketEvents.resultAck, { taskId: parsed.data.taskId, ...result });
+        }),
+      );
+
+      socket.on(
+        SocketEvents.failTask,
+        guarded(async (payload: unknown) => {
+          const parsed = socketFailTaskSchema.safeParse(payload);
+          if (!parsed.success) throw ApiError.badRequest('invalid task failure payload');
+          const result = await deps.tasks.failTask(
+            parsed.data.taskId,
+            nodeId,
+            parsed.data.joinToken,
+            parsed.data.reason ?? 'worker failed',
+          );
+          socket.emit(SocketEvents.failTaskAck, { taskId: parsed.data.taskId, ...result });
+          emitter.toSession(data.sessionId, SocketEvents.nodeUpdated, {
+            node: await deps.nodes.getNodeInfo(nodeId),
+          });
         }),
       );
 
@@ -241,8 +268,10 @@ export function createGateway(
           await deps.nodes.markOffline(nodeId, 'socket disconnect');
           if (deps.nodes.hasSocket(nodeId)) return;
           const requeued = await deps.tasks.requeueNodeTasks(nodeId, 'node disconnected');
+          const node = await deps.nodes.getNodeInfo(nodeId).catch(() => null);
           emitter.toSession(data.sessionId, SocketEvents.nodeLeft, {
             nodeId,
+            node,
             reason: 'disconnected',
             requeuedTasks: requeued,
           });

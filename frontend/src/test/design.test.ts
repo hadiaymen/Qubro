@@ -56,7 +56,7 @@ describe('dashboard charts derive from real task state only', () => {
       [task({ id: 'a', vertexCount: 200 }), task({ id: 'b', vertexCount: 300 }), task({ id: 'c', status: 'failed', vertexCount: 999 })],
       nodes,
     );
-    expect(rows).toEqual([{ node: 'Phone A', vertices: 500, tasks: 2 }]);
+    expect(rows).toEqual([{ nodeId: 'n1', node: 'Phone A', vertices: 500, tasks: 2 }]);
   });
 });
 
@@ -97,8 +97,9 @@ describe('binding palette tokens (zip export / design/ZIP-EXPORT-DESIGN.md)', ()
     ]) {
       expect(css).toContain(token);
     }
-    expect(css).toContain('family=inter:wght@400;500;600');
-    expect(css).toContain('family=spline+Sans+Mono:wght@400;500'.toLowerCase());
+    for (const weight of [400, 500, 600]) expect(css).toContain(`@fontsource/inter/${weight}.css`);
+    expect(css).not.toContain('fonts.googleapis.com');
+    for (const weight of [400, 500]) expect(css).toContain(`@fontsource/spline-sans-mono/${weight}.css`);
     expect(css).toContain('"spline sans mono"');
     // No leftover dark-charcoal or violet/teal palettes, no old mono font.
     for (const stale of ['#252525', '#303030', '#383838', '#454545', '#f0f0f0', '#f5f5f5', '#080b12', '#8b7cff', '#45d6c5', 'source code pro']) {

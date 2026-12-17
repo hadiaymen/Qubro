@@ -27,6 +27,14 @@ services:
       # Exact frontend origin allowed by CORS.
       - key: FRONTEND_URL
         value: https://qubro.vercel.app
+      - key: PUBLIC_FRONTEND_URL
+        value: https://qubro.vercel.app
+      - key: PUBLIC_BACKEND_URL
+        value: https://qubro-backend.onrender.com
+      - key: HOST
+        value: 0.0.0.0
+      - key: ALLOW_LAN_ORIGINS
+        value: "false"
       - key: SESSION_TTL_MINUTES
         value: "120"
       - key: NODE_ENV

@@ -19,9 +19,14 @@ export default defineConfig({
     },
   },
   server: {
+    // Bind every interface so a phone on the same LAN can open the
+    // dashboard/join page through the computer's LAN IP address.
+    host: '0.0.0.0',
     port: 5173,
+    strictPort: true,
     proxy: {
       '/api': { target: process.env.VITE_API_URL ?? 'http://localhost:4000', changeOrigin: true },
     },
   },
+  preview: { host: '0.0.0.0', port: 4173, strictPort: true },
 });

@@ -50,7 +50,7 @@ export const capabilitiesSchema = z.object({
   webWorker: z.boolean(),
   webAssembly: z.boolean(),
   webGpu: z.boolean(),
-  hardwareConcurrency: z.number().int().min(1).max(1024),
+  hardwareConcurrency: z.number().int().min(1).max(1024).nullable(),
   deviceMemoryGb: z.number().min(0).max(1024).nullable(),
   batteryLevel: z.number().min(0).max(1).nullable(),
   batteryCharging: z.boolean().nullable(),
@@ -71,8 +71,23 @@ export const joinSessionSchema = z.object({
   // Free-form device metadata, but bounded: it is stored as JSON, so an
   // unbounded record is a DB-fill vector within the body-size limit.
   deviceInfo: z
-    .record(z.unknown())
-    .refine((v) => JSON.stringify(v).length <= 4096, 'deviceInfo too large')
+    .object({
+      browser: z.string().max(80).nullable(),
+      browserVersion: z.string().max(40).nullable(),
+      operatingSystem: z.string().max(80).nullable(),
+      platform: z.string().max(80).nullable(),
+      deviceType: z.enum(['mobile', 'tablet', 'desktop', 'unknown']),
+      networkType: z.string().max(40).nullable(),
+      language: z.string().max(40).nullable(),
+      timezone: z.string().max(80).nullable(),
+      screen: z
+        .object({
+          width: z.number().int().min(0).max(100_000),
+          height: z.number().int().min(0).max(100_000),
+          pixelRatio: z.number().finite().min(0).max(20),
+        })
+        .nullable(),
+    })
     .optional(),
   capabilities: capabilitiesSchema,
 });
@@ -140,6 +155,12 @@ export const socketHeartbeatSchema = z
     latencyMs: z.number().finite().min(0).max(60_000).optional(),
   })
   .optional();
+
+export const socketFailTaskSchema = z.object({
+  taskId: z.string().min(1).max(200),
+  joinToken: z.string().min(10).max(200),
+  reason: z.string().min(1).max(500).optional(),
+});
 
 export const socketProgressSchema = z.object({
   taskId: z.string().min(1).max(200),

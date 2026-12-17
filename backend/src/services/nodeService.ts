@@ -1,5 +1,5 @@
 import type { Node, PrismaClient } from '@prisma/client';
-import type { Capabilities, NodeInfo } from '@qubro/shared';
+import type { Capabilities, DeviceInfo, NodeInfo } from '@qubro/shared';
 import { env } from '../config/env.js';
 import { ApiError } from '../middleware/errors.js';
 import type { ActivityService } from './activity.js';
@@ -13,7 +13,7 @@ interface RegistryEntry {
 export interface RegisterNodeInput {
   deviceFingerprint: string;
   deviceLabel?: string;
-  deviceInfo?: Record<string, unknown>;
+  deviceInfo?: DeviceInfo;
   capabilities: Capabilities;
 }
 
@@ -31,13 +31,20 @@ export class NodeService {
     private readonly activity: ActivityService,
   ) {}
 
-  toNodeInfo(node: Node): NodeInfo {
+  toNodeInfo(node: Node, activeTasks = 0): NodeInfo {
+    const connected = this.hasSocket(node.id);
+    const status = !connected || node.status === 'offline'
+      ? 'offline'
+      : activeTasks > 0
+        ? 'busy'
+        : 'online';
     return {
       id: node.id,
       sessionId: node.sessionId,
       deviceLabel: node.deviceLabel,
+      deviceInfo: (node.deviceInfo as unknown as DeviceInfo | null) ?? null,
       capabilities: node.capabilities as unknown as Capabilities,
-      status: node.status,
+      status,
       tasksCompleted: node.tasksCompleted,
       tasksFailed: node.tasksFailed,
       lastHeartbeat: node.lastHeartbeat.toISOString(),
@@ -69,12 +76,12 @@ export class NodeService {
           deviceLabel: input.deviceLabel ?? existing.deviceLabel,
           deviceInfo: JSON.parse(JSON.stringify(input.deviceInfo ?? {})),
           capabilities: JSON.parse(JSON.stringify(input.capabilities)),
-          status: 'online',
+          status: this.hasSocket(existing.id) ? 'online' : 'offline',
           lastHeartbeat: new Date(),
         },
       });
       this.touch(node.id);
-      await this.activity.log(sessionId, 'node:rejoined', `node ${node.id} rejoined (deduped)`);
+      await this.activity.log(sessionId, 'node:registered', `node ${node.id} re-registered (deduped)`);
       return { node, deduped: true };
     }
 
@@ -87,7 +94,7 @@ export class NodeService {
           deviceLabel: input.deviceLabel ?? 'Unknown device',
           deviceInfo: JSON.parse(JSON.stringify(input.deviceInfo ?? {})),
           capabilities: JSON.parse(JSON.stringify(input.capabilities)),
-          status: 'online',
+          status: 'offline',
           lastHeartbeat: new Date(),
         },
       });
@@ -111,23 +118,23 @@ export class NodeService {
           deviceLabel: input.deviceLabel ?? winner.deviceLabel,
           deviceInfo: JSON.parse(JSON.stringify(input.deviceInfo ?? {})),
           capabilities: JSON.parse(JSON.stringify(input.capabilities)),
-          status: 'online',
+          status: this.hasSocket(winner.id) ? 'online' : 'offline',
           lastHeartbeat: new Date(),
         },
       });
       this.touch(refreshed.id);
       await this.activity.log(
         sessionId,
-        'node:rejoined',
-        `node ${refreshed.id} rejoined (deduped)`,
+        'node:registered',
+        `node ${refreshed.id} re-registered (deduped)`,
       );
       return { node: refreshed, deduped: true };
     }
     this.touch(node.id);
     await this.activity.log(
       sessionId,
-      'node:joined',
-      `node ${node.id} joined (${node.deviceLabel})`,
+      'node:registered',
+      `node ${node.id} registered (${node.deviceLabel}); awaiting socket + heartbeat`,
     );
     return { node, deduped: false };
   }
@@ -139,29 +146,43 @@ export class NodeService {
   }
 
   async listNodes(sessionId: string): Promise<NodeInfo[]> {
-    const nodes = await this.prisma.node.findMany({
-      where: { sessionId },
-      orderBy: { joinedAt: 'asc' },
+    const [nodes, active] = await Promise.all([
+      this.prisma.node.findMany({ where: { sessionId }, orderBy: { joinedAt: 'asc' } }),
+      this.prisma.task.groupBy({
+        by: ['nodeId'],
+        where: { sessionId, status: { in: ['assigned', 'processing'] }, nodeId: { not: null } },
+        _count: { _all: true },
+      }),
+    ]);
+    const activeByNode = new Map(active.map((row) => [row.nodeId, row._count._all]));
+    return nodes.map((n) => this.toNodeInfo(n, activeByNode.get(n.id) ?? 0));
+  }
+
+  async getNodeInfo(nodeId: string): Promise<NodeInfo> {
+    const node = await this.getNode(nodeId);
+    const activeTasks = await this.prisma.task.count({
+      where: { nodeId, status: { in: ['assigned', 'processing'] } },
     });
-    return nodes.map((n) => this.toNodeInfo(n));
+    return this.toNodeInfo(node, activeTasks);
   }
 
   /**
-   * Record a heartbeat; also brings an offline node back online.
-   * `cameOnline` lets callers dispatch pending tasks to a revived node
-   * (a REST-only node that heartbeats back must not wait for the next
-   * join/result event to receive work).
+   * Record a heartbeat. A node becomes online only when this heartbeat is
+   * paired with an authenticated live socket; a REST heartbeat from a
+   * registered-but-disconnected node updates liveness data but does not
+   * make it eligible for work.
    */
   async heartbeat(nodeId: string): Promise<{ node: Node; cameOnline: boolean }> {
     const node = await this.getNode(nodeId);
     this.touch(nodeId);
+    const connected = this.hasSocket(nodeId);
     const updated = await this.prisma.node.update({
       where: { id: nodeId },
-      data: { lastHeartbeat: new Date(), status: 'online' },
+      data: { lastHeartbeat: new Date(), status: connected ? 'online' : 'offline' },
     });
-    const cameOnline = node.status !== 'online';
+    const cameOnline = connected && node.status !== 'online';
     if (cameOnline) {
-      await this.activity.log(node.sessionId, 'node:online', `node ${nodeId} back online`);
+      await this.activity.log(node.sessionId, 'node:online', `node ${nodeId} online (socket + heartbeat)`);
     }
     return { node: updated, cameOnline };
   }

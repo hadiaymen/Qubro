@@ -76,7 +76,7 @@ export function workloadDistribution(tasks: TaskInfo[]): WorkloadSlice[] {
 }
 
 /** Per-node completed vertices (real contribution), labelled by device. */
-export function workloadByNode(tasks: TaskInfo[], nodes: NodeInfo[]): Array<{ node: string; vertices: number; tasks: number }> {
+export function workloadByNode(tasks: TaskInfo[], nodes: NodeInfo[]): Array<{ nodeId: string; node: string; vertices: number; tasks: number }> {
   const byId = new Map<string, { vertices: number; tasks: number }>();
   for (const t of tasks) {
     if (t.status !== 'completed' || !t.nodeId) continue;
@@ -86,6 +86,7 @@ export function workloadByNode(tasks: TaskInfo[], nodes: NodeInfo[]): Array<{ no
     byId.set(t.nodeId, cur);
   }
   return [...byId.entries()].map(([id, v]) => ({
+    nodeId: id,
     node: nodes.find((n) => n.id === id)?.deviceLabel ?? `Node ${id.slice(0, 8)}…`,
     ...v,
   }));

@@ -4,8 +4,10 @@ import {
   decodeQrDataUrl,
   getNodes,
   getTasks,
+  localJoinUrl,
   slowWorkerInitScript,
   waitFor,
+  watchBrowserIssues,
   MOBILE_UA,
   type TaskInfo,
 } from './helpers';
@@ -39,8 +41,8 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
     evidence.push(s);
     console.log(`[§20] ${s}`);
   };
-  const hostErrors: string[] = [];
-  host.on('pageerror', (e) => hostErrors.push(String(e)));
+  const hostIssues = watchBrowserIssues(host, 'host');
+  const nodeIssueLogs: ReturnType<typeof watchBrowserIssues>[] = [];
 
   let joinUrl = '';
   let sessionId = '';
@@ -96,7 +98,8 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
       expect(href, 'join link href').toBeTruthy();
       joinUrl = new URL(href!, 'http://localhost:5173').toString();
       await expect(host.getByText(joinUrl).first()).toBeVisible();
-      expect(joinUrl).toMatch(/^http:\/\/localhost:5173\/join\/[^.]+\..+/);
+      expect(joinUrl).toMatch(/^http:\/\/192\.168\.1\.100:5173\/join\/[^.]+\..+/);
+      expect(joinUrl).not.toContain('localhost');
 
       // …must be exactly what the QR image encodes (decoded independently).
       const decoded = decodeQrDataUrl(src!);
@@ -122,7 +125,8 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
         nodeContexts.push(ctx);
         const nodePage = await ctx.newPage();
         nodePages.push(nodePage);
-        await nodePage.goto(joinUrl);
+        nodeIssueLogs.push(watchBrowserIssues(nodePage, `node ${i + 1}`));
+        await nodePage.goto(localJoinUrl(joinUrl));
         const consent = nodePage.getByRole('button', { name: /Participate in Computing/ });
         await expect(consent).toBeVisible({ timeout: 30_000 });
         await consent.click();
@@ -131,16 +135,8 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
           const nodes = await getNodes(sessionId, joinToken);
           return nodes.length === i + 1 && nodes.every((n) => n.status !== 'offline') ? nodes : null;
         });
-        // UI state is logged, not gated on: the join page's consent effect
-        // re-runs on every render (parsed object identity) and can flip an
-        // active node back to the consent screen — a real UI bug reported
-        // separately; the socket/worker keep executing regardless. The
-        // Stitch rework is rewriting this screen, so do not chase it here.
-        const uiConnected = await nodePage
-          .getByText(/Connected — heartbeat/)
-          .isVisible()
-          .catch(() => false);
-        log(`node ${i + 1} consented and registered via API (node UI shows Connected: ${uiConnected})`);
+        await expect(nodePage.getByText(/Connected — heartbeat/)).toBeVisible({ timeout: 30_000 });
+        log(`node ${i + 1} consented, registered via API, and mobile UI shows Connected`);
       }
     });
 
@@ -256,7 +252,12 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
       );
     });
 
-    if (hostErrors.length > 0) log(`host pageerrors observed (not asserted): ${hostErrors.join(' | ')}`);
+    hostIssues.assertClean();
+    // Node 3 was deliberately closed mid-processing; assert the two
+    // remaining node browsers stayed clean.
+    nodeIssueLogs[0]?.assertClean();
+    nodeIssueLogs[1]?.assertClean();
+    log('host and remaining node browsers had no console/page/request/HTTP errors');
     await testInfo.attach('host-final.png', {
       body: await host.screenshot(),
       contentType: 'image/png',

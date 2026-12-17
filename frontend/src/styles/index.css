@@ -1,9 +1,13 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&display=swap");
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/spline-sans-mono/400.css";
+@import "@fontsource/spline-sans-mono/500.css";
 @import "tailwindcss";
 
 /*
  * Binding fonts (design/ZIP-EXPORT-DESIGN.md): Inter 400/500/600 +
- * Spline Sans Mono 400/500 from Google Fonts. Material Symbols Outlined
+ * Spline Sans Mono 400/500 are bundled locally via Fontsource so LAN/offline use keeps the binding typography. Material Symbols Outlined
  * subset (exactly the glyphs used in src — regenerate via the Google
  * Fonts icon_names API if a new glyph is added) stays embedded as a
  * base64 data URI so icons never fall back to ligature text.

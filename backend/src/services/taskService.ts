@@ -516,6 +516,34 @@ export class TaskService {
     return { task: toTaskInfo(completed), validated: true };
   }
 
+  /**
+   * A node reports that its Web Worker failed. The task is requeued to a
+   * different node (the reporting node is excluded for this task) or
+   * failed at the retry cap; it is never left assigned to a broken worker.
+   */
+  async failTask(
+    taskId: string,
+    nodeId: string,
+    joinToken: string,
+    reason = 'worker failed',
+  ): Promise<{ task: TaskInfo; requeued: boolean }> {
+    const task = await this.getTask(taskId);
+    await this.assertNodeInSession(task.sessionId, nodeId, joinToken);
+    if (task.nodeId !== nodeId || (task.status !== 'assigned' && task.status !== 'processing')) {
+      throw ApiError.conflict('task is not assigned to this node');
+    }
+    const failedNodeIds = [...new Set([...((task.failedNodeIds as string[] | null) ?? []), nodeId])];
+    const marked = await this.prisma.task.updateMany({
+      where: { id: taskId, status: { in: ['assigned', 'processing'] }, nodeId },
+      data: { failedNodeIds },
+    });
+    if (marked.count === 0) throw ApiError.conflict('task is no longer assigned to this node');
+    await this.prisma.node.update({ where: { id: nodeId }, data: { tasksFailed: { increment: 1 } } });
+    await this.activity.log(task.sessionId, 'task:worker-failed', `task ${taskId} worker failed on node ${nodeId}: ${reason}`);
+    const after = await this.requeueOrFail({ ...task, failedNodeIds }, `worker failed: ${reason}`);
+    return { task: toTaskInfo(after), requeued: after.status === 'requeued' || after.status === 'assigned' };
+  }
+
   // ---- requeue / redistribution ----
 
   /**

@@ -1,5 +1,5 @@
 import { useRef, useState, lazy, Suspense } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { validateGlbFile, parseGlb, GlbError, makeTestGlb, isGlbMagic } from '../utils/glb';
 import { useQubro } from '../store/qubro';
@@ -42,6 +42,7 @@ function defaultTransform(type: TransformDescriptor['type']): TransformDescripto
  */
 export function ModelPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const model = useQubro((s) => s.model);
   const setModel = useQubro((s) => s.setModel);
   const transform = useQubro((s) => s.transform);
@@ -53,10 +54,11 @@ export function ModelPage() {
   const [loading, setLoading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [checks, setChecks] = useState<Checks>(model ? { fileType: 'pass', size: 'pass', magic: 'pass', geometry: 'pass' } : NO_CHECKS);
-  const [showAfter, setShowAfter] = useState(false);
+  const [showAfter, setShowAfter] = useState(searchParams.get('view') === 'after');
   const [wireframe, setWireframe] = useState(false);
   const [showBounds, setShowBounds] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const uploadSeqRef = useRef(0);
 
   const createSession = useMutation({
     mutationFn: () =>
@@ -65,7 +67,7 @@ export function ModelPage() {
         ...(model ? { modelName: model.name, vertexCount: model.stats.vertices, transform } : {}),
       }),
     onSuccess: (res) => {
-      setSession(res.session, res.joinToken, res.hostToken);
+      setSession(res.session, res.joinToken, res.hostToken, res.joinUrl);
       addActivity('session:created', `Session ${res.session.code} created`);
       navigate(`/dashboard/session/${res.session.id}?tab=pairing`);
     },
@@ -73,12 +75,14 @@ export function ModelPage() {
   });
 
   async function handleBuffer(name: string, sizeBytes: number, buffer: ArrayBuffer) {
+    const uploadSeq = ++uploadSeqRef.current;
     setError(null);
     setLoading(true);
     const magicOk = isGlbMagic(buffer);
     setChecks((c) => ({ ...c, magic: magicOk ? 'pass' : 'fail', geometry: 'pending' }));
     try {
       const parsed = await parseGlb(buffer);
+      if (uploadSeq !== uploadSeqRef.current) return;
       const previous = useQubro.getState().model;
       if (previous) URL.revokeObjectURL(previous.objectUrl);
       const objectUrl = URL.createObjectURL(new Blob([buffer], { type: 'model/gltf-binary' }));
@@ -86,10 +90,11 @@ export function ModelPage() {
       setChecks({ fileType: 'pass', size: 'pass', magic: 'pass', geometry: 'pass' });
       setShowAfter(false);
     } catch (e) {
+      if (uploadSeq !== uploadSeqRef.current) return;
       setChecks((c) => ({ ...c, geometry: 'fail' }));
       setError(e instanceof GlbError ? e.message : `Failed to parse GLB: ${(e as Error).message}`);
     } finally {
-      setLoading(false);
+      if (uploadSeq === uploadSeqRef.current) setLoading(false);
     }
   }
 
@@ -198,7 +203,7 @@ export function ModelPage() {
               {model ? (
                 <div className="w-full">
                   <Suspense fallback={<div className="flex h-[440px] items-center justify-center font-body text-body-sm text-on-surface-variant">Loading 3D viewer…</div>}>
-                    <ModelViewer url={model.objectUrl} transformedVertices={model.transformedVertices} showTransformed={showAfter} wireframe={wireframe} height={440} />
+                    <ModelViewer url={model.objectUrl} transformedVertices={model.transformedVertices} showTransformed={showAfter} wireframe={wireframe} showBounds={showBounds} height={440} />
                   </Suspense>
                 </div>
               ) : (
@@ -225,17 +230,18 @@ export function ModelPage() {
           {/* Upload (dashed panel) */}
           <div
             role="button"
-            tabIndex={0}
+            tabIndex={loading ? -1 : 0}
+            aria-disabled={loading}
             aria-label="Drop a GLB file here or browse files"
-            onClick={() => fileRef.current?.click()}
-            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && fileRef.current?.click()}
+            onClick={() => { if (!loading) fileRef.current?.click(); }}
+            onKeyDown={(e) => { if (!loading && (e.key === 'Enter' || e.key === ' ')) fileRef.current?.click(); }}
             onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
             onDragLeave={() => setDragging(false)}
             onDrop={(e) => {
               e.preventDefault();
               setDragging(false);
               const f = e.dataTransfer.files?.[0];
-              if (f) void handleFile(f);
+              if (f && !loading) void handleFile(f);
             }}
             className={cn(
               'flex cursor-pointer flex-wrap items-center justify-between gap-gutter-md rounded-lg border border-dashed p-gutter-lg transition-colors duration-state-change',
@@ -380,7 +386,7 @@ export function ModelPage() {
 
           <div className="flex flex-col gap-gutter-sm">
             <Button size="lg" className="w-full" onClick={() => createSession.mutate()} disabled={!model || createSession.isPending}>
-              <Icon name="play_arrow" className="text-[18px]" /> {createSession.isPending ? 'Creating…' : 'Start Processing'}
+              <Icon name="play_arrow" className="text-[18px]" /> {createSession.isPending ? 'Creating secure session...' : 'Start Processing'}
             </Button>
             {!model && <p className="text-center font-body text-body-sm text-on-surface-variant">Upload a GLB model to start processing.</p>}
             <Button variant="outline" className="w-full" onClick={runLocalBaseline} disabled={!model}>

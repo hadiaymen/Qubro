@@ -77,7 +77,7 @@ export function AppShell() {
               />
               {session
                 ? `Session ${session.code} · ${online} device${online === 1 ? '' : 's'}`
-                : 'No Active Session'}
+                : 'No active computing session'}
             </span>
             <SocketStatusPill />
             <Link

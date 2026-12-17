@@ -88,10 +88,23 @@ export interface SessionInfo {
   createdAt: string;
 }
 
+export interface DeviceInfo {
+  browser: string | null;
+  browserVersion: string | null;
+  operatingSystem: string | null;
+  platform: string | null;
+  deviceType: 'mobile' | 'tablet' | 'desktop' | 'unknown';
+  networkType: string | null;
+  language: string | null;
+  timezone: string | null;
+  screen: { width: number; height: number; pixelRatio: number } | null;
+}
+
 export interface NodeInfo {
   id: string;
   sessionId: string;
   deviceLabel: string;
+  deviceInfo: DeviceInfo | null;
   capabilities: Capabilities;
   status: NodeStatus;
   tasksCompleted: number;
@@ -104,7 +117,7 @@ export interface Capabilities {
   webWorker: boolean;
   webAssembly: boolean;
   webGpu: boolean;
-  hardwareConcurrency: number;
+  hardwareConcurrency: number | null; // null when the browser does not report it
   deviceMemoryGb: number | null;
   batteryLevel: number | null; // 0..1, null when unavailable
   batteryCharging: boolean | null;
@@ -156,6 +169,7 @@ export interface SessionResultInfo {
 export const SocketEvents = {
   sessionCreated: 'session:created',
   nodeJoined: 'node:joined',
+  nodeUpdated: 'node:updated',
   nodeLeft: 'node:left',
   taskAssigned: 'task:assigned',
   taskClaimed: 'task:claimed',
@@ -166,8 +180,12 @@ export const SocketEvents = {
   /** Host stopped the computation; the session itself stays live. */
   sessionStopped: 'session:stopped',
   heartbeat: 'node:heartbeat',
+  heartbeatAck: 'node:heartbeat:ack',
   claimTask: 'task:claim',
   submitResult: 'task:result',
+  resultAck: 'task:result:ack',
+  failTask: 'task:fail',
+  failTaskAck: 'task:fail:ack',
 } as const;
 
 /** Resource-mode limits actually enforced by the scheduler. */

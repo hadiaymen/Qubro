@@ -39,15 +39,34 @@ describe('GLB validation', () => {
     await expect(parseGlb(bad)).rejects.toThrow(/magic bytes/);
   });
 
-  it('throws on a GLB with no geometry', async () => {
-    // Valid magic but garbage JSON chunk -> GLTFLoader fails with a clear error.
-    const buf = new ArrayBuffer(32);
-    const dv = new DataView(buf);
-    dv.setUint32(0, 0x46546c67, true);
-    dv.setUint32(4, 2, true);
-    dv.setUint32(8, 32, true);
-    dv.setUint32(12, 12, true);
-    dv.setUint32(16, 0x4e4f534a, true);
-    await expect(parseGlb(buf)).rejects.toThrow();
+  it('throws on a valid empty GLB with no geometry', async () => {
+    await expect(parseGlb(makeTestGlb({ empty: true }))).rejects.toThrow(/no vertex geometry/);
+  });
+
+  it('throws clearly on truncated and compressed GLBs', async () => {
+    const truncated = makeTestGlb().slice(0, 24);
+    await expect(parseGlb(truncated)).rejects.toThrow(/truncated/);
+    await expect(parseGlb(makeTestGlb({ extensionsRequired: ['KHR_draco_mesh_compression'] })))
+      .rejects.toThrow(/Draco.*does not decode/);
+    await expect(parseGlb(makeTestGlb({ extensionsRequired: ['EXT_meshopt_compression'] })))
+      .rejects.toThrow(/meshopt.*does not decode/);
+  });
+
+  it('rejects NaN vertices and applies node world transforms', async () => {
+    await expect(parseGlb(makeTestGlb({
+      positions: new Float32Array([0, 0, 0, Number.NaN, 0, 0, 0, 1, 0]),
+    }))).rejects.toThrow(/NaN or infinite/);
+    const moved = await parseGlb(makeTestGlb({ node: { translation: [10, 2, -3] } }));
+    expect([...moved.vertices.slice(0, 3)]).toEqual([10, 2, -3]);
+    expect(moved.stats.boundingBox.min[0]).toBeCloseTo(10);
+  });
+
+  it('parses a larger generated model', async () => {
+    const count = 30_000;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) positions.set([i % 100, Math.floor(i / 100), 0], i * 3);
+    const parsed = await parseGlb(makeTestGlb({ positions }));
+    expect(parsed.stats.vertices).toBe(count);
+    expect(parsed.vertices).toHaveLength(count * 3);
   });
 });

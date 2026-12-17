@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { io as ioClient, type Socket } from 'socket.io-client';
 import {
   checksumVertices,
   float32ToBase64,
@@ -15,23 +16,62 @@ export interface TestServer {
   close: () => Promise<void>;
 }
 
+const socketsByServer = new WeakMap<QubroServer, Set<Socket>>();
+
 export async function startTestServer(): Promise<TestServer> {
   const server = createQubroServer();
   await new Promise<void>((resolve) => server.httpServer.listen(0, '127.0.0.1', resolve));
   const address = server.httpServer.address();
   const port = typeof address === 'object' && address ? address.port : 0;
+  const sockets = new Set<Socket>();
+  socketsByServer.set(server, sockets);
   return {
     server,
     baseUrl: `http://127.0.0.1:${port}`,
     api: request(server.httpServer),
     close: async () => {
+      for (const socket of sockets) socket.disconnect();
+      sockets.clear();
       await server.close();
     },
   };
 }
 
+export function disconnectTestSockets(server: QubroServer): void {
+  const sockets = socketsByServer.get(server);
+  if (!sockets) return;
+  for (const socket of sockets) socket.disconnect();
+  sockets.clear();
+}
+
+/** Connect a registered node and wait until socket + heartbeat marks it online. */
+export async function connectNodeSocket(
+  t: TestServer,
+  session: CreatedSession,
+  nodeId: string,
+): Promise<Socket> {
+  const socket = ioClient(t.baseUrl, {
+    auth: { joinToken: session.joinToken, nodeId },
+    transports: ['websocket'],
+    reconnection: false,
+  });
+  socketsByServer.get(t.server)?.add(socket);
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('node socket connect timeout')), 5000);
+    socket.once('connect', () => { clearTimeout(timer); resolve(); });
+    socket.once('connect_error', (err) => { clearTimeout(timer); reject(err); });
+  });
+  for (let i = 0; i < 50; i++) {
+    const node = await t.server.prisma.node.findUnique({ where: { id: nodeId } });
+    if (node?.status === 'online' && t.server.services.nodes.hasSocket(nodeId)) return socket;
+    await sleep(20);
+  }
+  throw new Error('node did not become online after socket + heartbeat');
+}
+
 /** Wipe all tables (FK-safe order) between tests. */
 export async function resetDb(server: QubroServer): Promise<void> {
+  disconnectTestSockets(server);
   const p = server.prisma;
   await p.activityLog.deleteMany();
   await p.taskResult.deleteMany();
@@ -57,6 +97,8 @@ export interface CreatedSession {
   code: string;
   joinToken: string;
   hostToken: string;
+  joinUrl: string | null;
+  network: unknown;
 }
 
 export async function createSession(
@@ -69,20 +111,29 @@ export async function createSession(
     code: res.body.session.code,
     joinToken: res.body.joinToken,
     hostToken: res.body.hostToken,
+    joinUrl: res.body.joinUrl ?? null,
+    network: res.body.network,
   };
 }
 
 export async function joinNode(
-  api: TestServer['api'],
+  t: TestServer,
   session: CreatedSession,
   fingerprint: string,
-): Promise<{ nodeId: string; deduped: boolean }> {
-  const res = await api
+  options: { connectSocket?: boolean } = {},
+): Promise<{ nodeId: string; deduped: boolean; socket?: Socket }> {
+  const res = await t.api
     .post(`/api/sessions/${session.id}/join`)
     .send({
       joinToken: session.joinToken,
       deviceFingerprint: fingerprint,
       deviceLabel: `Test phone ${fingerprint}`,
+      deviceInfo: {
+        browser: 'Chrome', browserVersion: '131', operatingSystem: 'Android',
+        platform: 'Linux armv8l', deviceType: 'mobile', networkType: '4g',
+        language: 'en-IN', timezone: 'Asia/Kolkata',
+        screen: { width: 390, height: 844, pixelRatio: 3 },
+      },
       capabilities: testCapabilities,
     })
     .expect((r) => {
@@ -90,7 +141,13 @@ export async function joinNode(
         throw new Error(`join failed: ${r.status} ${JSON.stringify(r.body)}`);
       }
     });
-  return { nodeId: res.body.node.id, deduped: res.body.deduped };
+  const nodeId = res.body.node.id as string;
+  // A real phone becomes online only after socket + heartbeat. Tests use
+  // the same path by default; registration-only tests opt out explicitly.
+  const socket = options.connectSocket === false
+    ? undefined
+    : await connectNodeSocket(t, session, nodeId);
+  return { nodeId, deduped: res.body.deduped, socket };
 }
 
 export const scaleTransform: TransformDescriptor = { type: 'scale', scale: [2, 3, 4] };

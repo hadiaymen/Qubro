@@ -1,16 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { ResourceMode } from '@qubro/shared';
 import { api, ApiError } from '../services/api';
-import { API_URL, FRONTEND_ORIGIN } from '../lib/env';
+import { API_URL, buildJoinUrl } from '../lib/env';
 import { useQubro } from '../store/qubro';
 import { Button } from '../components/ui/button';
 import { Alert, Progress } from '../components/ui/primitives';
 import { Icon, deviceIcon } from '../components/common/Icon';
-import { SessionQr } from '../components/qr/SessionQr';
+import { QrPanel } from '../components/qr/QrPanel';
 import { WorkloadChart, overallThroughput } from '../components/dashboard/Charts';
-import { cn, copyText, formatBytes, formatNumber } from '../lib/utils';
+import { cn, formatBytes, formatNumber } from '../lib/utils';
 
 const MODES: Array<{ value: ResourceMode; label: string }> = [
   { value: 'low', label: 'Low' },
@@ -44,6 +44,7 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const session = useQubro((s) => s.session);
   const joinToken = useQubro((s) => s.joinToken);
+  const storedJoinUrl = useQubro((s) => s.joinUrl);
   const hostToken = useQubro((s) => s.hostToken);
   const nodes = useQubro((s) => s.nodes);
   const tasks = useQubro((s) => s.tasks);
@@ -56,8 +57,9 @@ export function DashboardPage() {
   const setSession = useQubro((s) => s.setSession);
   const addActivity = useQubro((s) => s.addActivity);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
+  const qrCloseRef = useRef<HTMLButtonElement>(null);
   // Links for session views land here with ?tab= when no session exists
   // yet; say so instead of silently showing the dashboard.
   const [searchParams] = useSearchParams();
@@ -79,11 +81,24 @@ export function DashboardPage() {
         ...(model ? { modelName: model.name, vertexCount: model.stats.vertices, transform } : {}),
       }),
     onSuccess: (res) => {
-      setSession(res.session, res.joinToken, res.hostToken);
+      setSession(res.session, res.joinToken, res.hostToken, res.joinUrl);
       addActivity('session:created', `Session ${res.session.code} created`);
-      navigate(`/dashboard/session/${res.session.id}?tab=pairing`);
+      setQrError(null);
+      if (res.joinUrl) {
+        navigate(`/dashboard/session/${res.session.id}?tab=pairing`);
+      } else {
+        // Session exists in the backend, but no phone-reachable QR origin
+        // is configured/detected. Keep the QR panel open with the exact
+        // LAN configuration error instead of encoding localhost.
+        setQrOpen(true);
+      }
     },
-    onError: (e) => setError(e instanceof ApiError ? e.message : (e as Error).message),
+    onError: (e) => {
+      const message = e instanceof ApiError ? e.message : (e as Error).message;
+      setQrError(message);
+      setError(message);
+      setQrOpen(true);
+    },
   });
 
   async function stopSession() {
@@ -115,10 +130,13 @@ export function DashboardPage() {
   const pending = tasks.filter((t) => t.status === 'pending' || t.status === 'requeued').length;
   const failed = tasks.filter((t) => t.status === 'failed').length;
   const online = nodes.filter((n) => n.status !== 'offline').length;
-  const busy = nodes.filter((n) => n.status === 'busy').length;
+  const activeNodeIds = new Set(
+    tasks.filter((t) => (t.status === 'assigned' || t.status === 'processing') && t.nodeId).map((t) => t.nodeId as string),
+  );
+  const busy = nodes.filter((n) => n.status === 'busy' || activeNodeIds.has(n.id)).length;
   const throughput = overallThroughput(tasks);
   const progress = tasks.length ? Math.round((completed / tasks.length) * 100) : 0;
-  const joinUrl = session && joinToken ? `${FRONTEND_ORIGIN}/join/${session.id}.${joinToken}` : null;
+  const joinUrl = session && joinToken ? buildJoinUrl(session.id, joinToken, storedJoinUrl) : null;
   const transformLabel =
     transform.type === 'scale'
       ? `Scale ${transform.scale?.[0]?.toFixed(2)}×`
@@ -141,7 +159,7 @@ export function DashboardPage() {
   const metrics: Array<{ label: string; icon: string; value: string; sub: string }> = [
     {
       label: 'Connected Devices', icon: 'devices', value: formatNumber(online),
-      sub: session ? `${formatNumber(nodes.length)} registered · ${session.code}` : 'Offline — no active session',
+      sub: session ? `${formatNumber(nodes.length)} registered · ${session.code}` : 'Offline — no active computing session',
     },
     {
       label: 'Active Workers', icon: 'memory', value: formatNumber(busy),
@@ -157,11 +175,30 @@ export function DashboardPage() {
     },
   ];
 
-  const connectDevice = () => {
-    if (session && joinUrl) setQrOpen(true);
-    else if (session) navigate(`/dashboard/session/${session.id}?tab=pairing`);
-    else { setError(null); createSession.mutate(); }
+  const startSession = () => {
+    setError(null);
+    setQrError(null);
+    setQrOpen(true);
+    createSession.mutate();
   };
+  const connectDevice = () => {
+    setQrError(null);
+    setQrOpen(true);
+    if (!session || session.status !== 'active' || countdown === 'expired') {
+      setError(null);
+      createSession.mutate();
+    }
+  };
+
+  useEffect(() => {
+    if (!qrOpen) return;
+    qrCloseRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setQrOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [qrOpen]);
 
   return (
     <div className="flex flex-col gap-gutter-lg">
@@ -200,7 +237,7 @@ export function DashboardPage() {
               : health.isError
                 ? 'Backend unreachable'
                 : 'Checking backend…'}
-            {session ? ` · Session ${session.code} · expires in ${countdown}` : ' · No active session'}
+            {session ? ` · Session ${session.code} · expires in ${countdown}` : ' · No active computing session'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-gutter-sm">
@@ -212,8 +249,8 @@ export function DashboardPage() {
               <Icon name="qr_code_2" className="text-[18px]" /> Open Session
             </Button>
           ) : (
-            <Button onClick={() => { setError(null); createSession.mutate(); }} disabled={createSession.isPending}>
-              <Icon name="add_circle" className="text-[18px]" /> {createSession.isPending ? 'Creating…' : 'New Compute Session'}
+            <Button onClick={startSession} disabled={createSession.isPending}>
+              <Icon name="add_circle" className="text-[18px]" /> {createSession.isPending ? 'Creating secure session...' : 'New Compute Session'}
             </Button>
           )}
         </div>
@@ -275,7 +312,7 @@ export function DashboardPage() {
             >
               <Icon name="deployed_code" className="text-[32px] text-on-surface-variant" />
               <span className="font-title text-title-sm text-on-surface">Upload your 3D model</span>
-              <span className="font-body text-body-sm text-on-surface-variant">Drop a GLB file here or browse files.</span>
+              <span className="font-body text-body-sm text-on-surface-variant">Open the GLB workspace to drop a GLB file or browse files.</span>
               <span className="mt-gutter-xs inline-flex items-center gap-gutter-sm rounded border border-outline-variant bg-surface-container px-gutter-md py-2 font-label text-label-lg text-on-surface">
                 Browse Files
               </span>
@@ -372,10 +409,10 @@ export function DashboardPage() {
               disabled={!model || createSession.isPending}
               onClick={() => {
                 if (session) navigate(`/dashboard/session/${session.id}?tab=live`);
-                else { setError(null); createSession.mutate(); }
+                else startSession();
               }}
             >
-              <Icon name="play_arrow" className="text-[18px]" /> {createSession.isPending ? 'Creating…' : 'Start Processing'}
+              <Icon name="play_arrow" className="text-[18px]" /> {createSession.isPending ? 'Creating secure session...' : 'Start Processing'}
             </Button>
           </div>
         </section>
@@ -415,12 +452,19 @@ export function DashboardPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {nodes.map((n) => (
+                    {nodes.map((n) => {
+                      const processing = n.status === 'busy' || activeNodeIds.has(n.id);
+                      return (
                       <tr key={n.id} className="border-b border-outline-variant last:border-0">
                         <td className="px-3 py-2.5">
                           <span className="flex items-center gap-gutter-sm">
                             <Icon name={deviceIcon(n.deviceLabel)} className="text-[18px] text-on-surface-variant" />
-                            <span className="font-title text-title-sm text-on-surface">{n.deviceLabel}</span>
+                            <span className="min-w-0">
+                              <span className="block truncate font-title text-title-sm text-on-surface">{n.deviceLabel}</span>
+                              <span className="block truncate font-mono text-mono-sm text-on-surface-variant">
+                                {n.id.slice(0, 8)}… · {n.deviceInfo?.browser ?? 'Browser unknown'} · {n.deviceInfo?.operatingSystem ?? 'OS unknown'}
+                              </span>
+                            </span>
                           </span>
                         </td>
                         <td className="px-3 py-2.5">
@@ -429,21 +473,22 @@ export function DashboardPage() {
                               aria-hidden
                               className={cn(
                                 'h-2 w-2 rounded-full',
-                                n.status === 'busy'
+                                processing
                                   ? 'bg-status-processing compute-pulse'
                                   : n.status === 'offline'
                                     ? 'bg-status-idle'
                                     : 'bg-status-connected',
                               )}
                             />
-                            {n.status === 'busy' ? 'Processing' : n.status === 'offline' ? 'Disconnected' : 'Connected'}
+                            {processing ? 'Processing' : n.status === 'offline' ? 'Disconnected' : 'Connected'}
                           </span>
                         </td>
                         <td className="px-3 py-2.5 text-right font-mono text-mono-sm tabular-nums text-on-surface">
                           {formatNumber(n.tasksCompleted)}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -619,8 +664,8 @@ export function DashboardPage() {
         </section>
       </div>
 
-      {/* QR connect modal (export) — real session QR and state only */}
-      {qrOpen && session && joinUrl && (
+      {/* QR connect modal (export) — explicit no-session/creating/error/success states */}
+      {qrOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-primary/40 p-gutter-md"
           role="dialog"
@@ -640,6 +685,7 @@ export function DashboardPage() {
                 </p>
               </div>
               <button
+                ref={qrCloseRef}
                 type="button"
                 aria-label="Close"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-on-surface-variant transition-colors duration-state-change hover:bg-surface-container-low hover:text-on-surface"
@@ -648,59 +694,18 @@ export function DashboardPage() {
                 <Icon name="close" className="text-[20px]" />
               </button>
             </div>
-            <div className="flex justify-center rounded-lg border border-outline-variant bg-surface-container p-gutter-md">
-              <SessionQr joinUrl={joinUrl} size={224} />
-            </div>
-            {online > 0 ? (
-              <p className="flex items-center gap-gutter-sm rounded-lg bg-surface-container-low px-3 py-2.5 font-body text-body-sm text-on-surface" role="status">
-                <Icon name="check_circle" className="text-[18px]" />
-                Device successfully connected to session. {online} device{online === 1 ? '' : 's'} online.
-              </p>
-            ) : (
-              <p className="flex items-center gap-gutter-sm rounded-lg bg-surface-container-low px-3 py-2.5 font-body text-body-sm text-on-surface-variant" role="status">
-                <Icon name="progress_activity" className="animate-spin text-[18px]" />
-                Waiting for device connection…
-              </p>
-            )}
-            <dl className="divide-y divide-outline-variant rounded-lg border border-outline-variant bg-surface-container-low px-3">
-              <div className="flex items-center justify-between gap-gutter-sm py-2.5">
-                <dt className="font-label text-label-sm text-on-surface-variant">Session ID</dt>
-                <dd className="font-mono text-mono-sm text-on-surface">{session.code}</dd>
-              </div>
-              <div className="flex flex-col gap-gutter-xs py-2.5">
-                <dt className="font-label text-label-sm text-on-surface-variant">Connection URL</dt>
-                <dd className="break-all font-mono text-mono-sm text-on-surface">{joinUrl}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-gutter-sm py-2.5">
-                <dt className="font-label text-label-sm text-on-surface-variant">QR expires in</dt>
-                <dd className="font-mono text-mono-sm tabular-nums text-on-surface">{countdown}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-gutter-sm py-2.5">
-                <dt className="font-label text-label-sm text-on-surface-variant">Connected devices</dt>
-                <dd className="font-mono text-mono-sm tabular-nums text-on-surface">{formatNumber(online)}</dd>
-              </div>
-            </dl>
-            <div className="flex flex-wrap gap-gutter-sm">
-              <Button
-                variant="secondary"
-                className="flex-1"
-                onClick={() => {
-                  void copyText(joinUrl).then((ok) => {
-                    if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); }
-                    else setError('Copy failed in this browser context — copy the connection URL above manually.');
-                  });
-                }}
-              >
-                <Icon name={copied ? 'check' : 'content_copy'} className="text-[18px]" /> {copied ? 'Copied!' : 'Copy Link'}
-              </Button>
-              <Button variant="destructive" className="flex-1" onClick={() => void stopSession()} disabled={!hostToken}>
-                End Session
-              </Button>
-            </div>
-            <p className="font-body text-body-sm text-on-surface-variant">
-              Join tokens are hashed before storage and expire automatically. There is no QR
-              regeneration endpoint — end the session and create a new one for a fresh code.
-            </p>
+            <QrPanel
+              session={session}
+              joinUrl={joinUrl}
+              onlineDevices={online}
+              countdown={countdown}
+              creating={createSession.isPending}
+              error={qrError}
+              onCreate={startSession}
+              onEndSession={() => void stopSession()}
+              endDisabled={!hostToken}
+              compact
+            />
           </div>
         </div>
       )}

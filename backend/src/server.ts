@@ -4,9 +4,9 @@ import { disconnectPrisma } from './database/prisma.js';
 
 /**
  * Production entry point (Render Node service).
- * PORT comes from the environment (Render sets it); CORS is restricted
- * to FRONTEND_URL. Fails fast with a clear message when DATABASE_URL
- * is missing instead of starting a broken server.
+ * PORT comes from the environment (Render sets it); HOST defaults to
+ * 0.0.0.0 so LAN devices can reach local development. Fails fast with a
+ * clear message when DATABASE_URL is missing instead of starting broken.
  */
 async function main(): Promise<void> {
   requireDatabaseUrl();
@@ -14,9 +14,9 @@ async function main(): Promise<void> {
   await server.prisma.$connect();
   const stopSweeper = server.startBackground();
 
-  server.httpServer.listen(env.port, () => {
-    console.log(`[qubro] backend listening on :${env.port} (env=${env.nodeEnv})`);
-    console.log(`[qubro] CORS origin: ${env.frontendUrl}`);
+  server.httpServer.listen(env.port, env.host, () => {
+    console.log(`[qubro] backend listening on ${env.host}:${env.port} (env=${env.nodeEnv})`);
+    console.log(`[qubro] CORS origins: ${env.frontendUrls.join(', ')}${env.allowLanOrigins ? ' + private LAN (dev)' : ''}`);
     console.log(`[qubro] session TTL: ${env.sessionTtlMinutes} min`);
   });
 

@@ -1,4 +1,5 @@
 import jsQR from 'jsqr';
+import type { Page } from '@playwright/test';
 import { PNG } from 'pngjs';
 
 export const API_URL = process.env.QUBRO_API_URL ?? 'http://localhost:4000';
@@ -100,3 +101,61 @@ export function slowWorkerInitScript(delayMs: number): string {
 
 export const MOBILE_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+
+export const LAN_FRONTEND_URL = 'http://192.168.1.100:5173';
+
+/** Transform a LAN QR URL to the equivalent local automation URL. */
+export function localJoinUrl(joinUrl: string): string {
+  const url = new URL(joinUrl);
+  return `${FRONTEND_URL}${url.pathname}`;
+}
+
+export interface BrowserIssueLog {
+  issues: string[];
+  assertClean: () => void;
+}
+
+/**
+ * Fail a browser flow on page errors, console errors, failed requests and
+ * HTTP error responses. Expected navigation aborts during deliberate
+ * context closure are ignored only when the test closes that context.
+ */
+export function watchBrowserIssues(page: Page, label: string): BrowserIssueLog {
+  const issues: string[] = [];
+  page.on('pageerror', (error) => issues.push(`${label} pageerror: ${String(error)}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') issues.push(`${label} console: ${message.text()}`);
+  });
+  page.on('requestfailed', (request) => {
+    const failure = request.failure()?.errorText ?? 'unknown failure';
+    if (!failure.includes('ERR_ABORTED')) {
+      issues.push(`${label} requestfailed: ${request.method()} ${request.url()} ${failure}`);
+    }
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 400) {
+      issues.push(`${label} HTTP ${response.status()}: ${response.request().method()} ${response.url()}`);
+    }
+  });
+  return {
+    issues,
+    assertClean: () => {
+      if (issues.length > 0) throw new Error(issues.join('\n'));
+    },
+  };
+}
+
+export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => {
+    const root = document.documentElement;
+    return {
+      scrollWidth: root.scrollWidth,
+      clientWidth: root.clientWidth,
+      bodyScrollWidth: document.body.scrollWidth,
+    };
+  });
+  if (overflow.scrollWidth > overflow.clientWidth + 1 || overflow.bodyScrollWidth > overflow.clientWidth + 1) {
+    throw new Error(`Horizontal overflow: ${JSON.stringify(overflow)}`);
+  }
+}

@@ -16,6 +16,7 @@ import { startSweeper } from './services/sweeper.js';
 import { TaskService } from './services/taskService.js';
 import { ValidatorService } from './services/validator.js';
 import { createGateway } from './websocket/gateway.js';
+import { isAllowedOrigin } from './utils/network.js';
 
 export interface QubroServer {
   app: Express;
@@ -37,7 +38,8 @@ export interface QubroServer {
 /**
  * Build the full backend (Express + Socket.IO + services) without listening.
  * server.ts listens; tests use this with an ephemeral port.
- * CORS is restricted to FRONTEND_URL (spec §14).
+ * CORS is restricted to configured origins, plus private-LAN origins in
+ * development so phones can join through the computer's LAN address.
  */
 export function createQubroServer(prisma: PrismaClient = getPrisma()): QubroServer {
   // Late-bound emitter: services are constructed before the gateway exists,
@@ -70,7 +72,7 @@ export function createQubroServer(prisma: PrismaClient = getPrisma()): QubroServ
   });
   app.use(
     cors({
-      origin: env.frontendUrl,
+      origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
       methods: ['GET', 'POST', 'DELETE'],
       allowedHeaders: ['Content-Type', 'x-host-token', 'x-join-token'],
     }),

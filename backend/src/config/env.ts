@@ -7,6 +7,37 @@ import 'dotenv/config';
  * traffic, and a negative TASK_ACK_TIMEOUT_MS would requeue tasks in a
  * hot loop.
  */
+function bool(name: string, fallback: boolean): boolean {
+  const raw = process.env[name]?.trim().toLowerCase();
+  if (raw === undefined || raw === '') return fallback;
+  if (['1', 'true', 'yes', 'on'].includes(raw)) return true;
+  if (['0', 'false', 'no', 'off'].includes(raw)) return false;
+  return fallback;
+}
+
+/** Normalise an explicitly configured origin; invalid values are ignored. */
+export function normalizeOrigin(raw: string | undefined): string | null {
+  if (!raw?.trim()) return null;
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function originList(...rawValues: Array<string | undefined>): string[] {
+  const origins = new Set<string>();
+  for (const raw of rawValues) {
+    for (const part of (raw ?? '').split(',')) {
+      const origin = normalizeOrigin(part);
+      if (origin) origins.add(origin);
+    }
+  }
+  return [...origins];
+}
+
 function num(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw === '') return fallback;
@@ -15,13 +46,30 @@ function num(name: string, fallback: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
 }
 
+const nodeEnv = process.env.NODE_ENV ?? 'development';
+const frontendUrls = originList(
+  process.env.FRONTEND_URL ?? 'http://localhost:5173',
+  process.env.FRONTEND_URLS,
+  process.env.PUBLIC_FRONTEND_URL,
+  process.env.LAN_FRONTEND_URL,
+);
+
 export const env = {
-  nodeEnv: process.env.NODE_ENV ?? 'development',
+  nodeEnv,
+  host: process.env.HOST?.trim() || '0.0.0.0',
   port: num('PORT', 4000, 1, 65535),
   databaseUrl: process.env.DATABASE_URL ?? '',
-  // Exact CORS origin; a trailing slash in the env value would silently
-  // break every browser request, so normalise it away.
-  frontendUrl: (process.env.FRONTEND_URL ?? 'http://localhost:5173').replace(/\/+$/, ''),
+  // Exact configured CORS origins. FRONTEND_URL remains the primary origin;
+  // FRONTEND_URLS may add explicit preview/LAN origins. Request Host and
+  // X-Forwarded-Host headers are never used to construct QR URLs.
+  frontendUrl: frontendUrls[0] ?? 'http://localhost:5173',
+  frontendUrls,
+  publicFrontendUrl: normalizeOrigin(process.env.PUBLIC_FRONTEND_URL),
+  publicBackendUrl: normalizeOrigin(process.env.PUBLIC_BACKEND_URL),
+  lanFrontendUrl: normalizeOrigin(process.env.LAN_FRONTEND_URL),
+  lanBackendUrl: normalizeOrigin(process.env.LAN_BACKEND_URL),
+  frontendPort: num('FRONTEND_PORT', 5173, 1, 65535),
+  allowLanOrigins: bool('ALLOW_LAN_ORIGINS', nodeEnv !== 'production'),
   sessionSecret: process.env.SESSION_SECRET ?? '',
   /** Session TTL in minutes (default 120 = 2 h, spec §8 / ARCH §3). */
   sessionTtlMinutes: num('SESSION_TTL_MINUTES', 120, 1, 60 * 24 * 7),

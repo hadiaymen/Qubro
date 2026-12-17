@@ -1,6 +1,6 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import { makeMultiMeshGlb } from '../fixtures/glb';
-import { getNodes, waitFor, MOBILE_UA } from './helpers';
+import { getNodes, localJoinUrl, waitFor, watchBrowserIssues, MOBILE_UA } from './helpers';
 
 /**
  * Regression investigation (17 Dec 2026): the frontend rework agent's live
@@ -37,6 +37,7 @@ async function runReconstruction(
   const href = await host.locator('a[href*="/join/"]').first().getAttribute('href');
   expect(href).toBeTruthy();
   const joinUrl = new URL(href!, 'http://localhost:5173').toString();
+  expect(joinUrl).toMatch(/^http:\/\/192\.168\.1\.100:5173\/join\//);
   const tokenPart = joinUrl.split('/join/')[1];
   const dot = tokenPart.indexOf('.');
   const sessionId = tokenPart.slice(0, dot);
@@ -50,7 +51,8 @@ async function runReconstruction(
   });
   try {
     const nodePage = await ctx.newPage();
-    await nodePage.goto(joinUrl);
+    const nodeIssues = watchBrowserIssues(nodePage, label);
+    await nodePage.goto(localJoinUrl(joinUrl));
     await nodePage.getByRole('button', { name: /Participate in Computing/ }).click();
     await waitFor('node registered', async () => {
       const nodes = await getNodes(sessionId, joinToken);
@@ -79,6 +81,7 @@ async function runReconstruction(
     expect(m, `could not parse diff from "${text}"`).not.toBeNull();
     const diff = Number(m![1]);
     console.log(`[recon:${label}] delay=${DELAY_MS}ms displayed max diff = ${diff} ("${text.trim()}")`);
+    nodeIssues.assertClean();
     return diff;
   } finally {
     await ctx.close().catch(() => undefined);
@@ -111,10 +114,10 @@ test('reconstruction: multi-mesh GLB (3 meshes, 3 batches) matches local within 
       await host.locator('input[type="file"]').setInputFiles({
         name: 'e2e-multi-mesh.glb',
         mimeType: 'model/gltf-binary',
-        buffer: makeMultiMeshGlb(3, 8_000),
+        buffer: makeMultiMeshGlb(3, 7_998),
       });
       await expect(host.getByText('VERTEX COUNT')).toBeVisible({ timeout: 30_000 });
-      await expect(host.getByText('24,000', { exact: true }).first()).toBeVisible();
+      await expect(host.getByText('23,994', { exact: true }).first()).toBeVisible();
       await expect(host.getByText('MESH COUNT')).toBeVisible();
     },
     3,

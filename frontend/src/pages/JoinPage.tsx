@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../services/api';
-import { detectCapabilities, deviceLabel } from '../utils/capabilities';
+import { detectCapabilities, detectDeviceInfo, deviceLabel } from '../utils/capabilities';
 import { getSocket, disconnectSocket } from '../services/socket';
 import { RESOURCE_LIMITS, SocketEvents } from '@qubro/shared';
-import type { Capabilities, NodeInfo, TaskPayload, TaskResult } from '@qubro/shared';
+import type { Capabilities, DeviceInfo, NodeInfo, TaskPayload, TaskResult } from '@qubro/shared';
 import { Button } from '../components/ui/button';
 import { Alert } from '../components/ui/primitives';
 import { Badge } from '../components/ui/badge';
@@ -56,6 +56,8 @@ export function JoinPage() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState<string | null>(null);
   const [caps, setCaps] = useState<Capabilities | null>(null);
+  const [deviceInfo] = useState<DeviceInfo>(() => detectDeviceInfo());
+  const [joinStep, setJoinStep] = useState('Registering this device…');
   const [node, setNode] = useState<NodeInfo | null>(null);
   const [tasksDone, setTasksDone] = useState(0);
   const [verticesDone, setVerticesDone] = useState(0);
@@ -74,6 +76,8 @@ export function JoinPage() {
   const workerRef = useRef<Worker | null>(null);
   const joinTokenRef = useRef<string | null>(null);
   const socketRef = useRef<ReturnType<typeof getSocket> | null>(null);
+  const executingRef = useRef(new Map<string, number>());
+  const pendingResultRef = useRef(new Map<string, number>());
 
   // The join token itself authorises reading the session (x-join-token header).
   const sessionQuery = useQuery({
@@ -89,14 +93,18 @@ export function JoinPage() {
       setPhase('error');
       return;
     }
-    if (sessionQuery.isSuccess) {
+    if (sessionQuery.isSuccess && phaseRef.current === 'loading') {
       void detectCapabilities().then((c) => {
         setCaps(c);
+        setError(null);
         setPhase('consent');
       });
     }
-    if (sessionQuery.isError) {
-      setError(`This join link is invalid or expired: ${(sessionQuery.error as Error).message}`);
+    if (sessionQuery.isError && phaseRef.current === 'loading') {
+      const status = sessionQuery.error instanceof ApiError ? sessionQuery.error.status : 0;
+      setError(status === 410
+        ? 'Session expired. Ask the host for a fresh QR code.'
+        : `Connection failed: this join link is invalid or the backend is unreachable. ${(sessionQuery.error as Error).message}`);
       setPhase('error');
     }
   }, [parsed, sessionQuery.isSuccess, sessionQuery.isError, sessionQuery.error]);
@@ -116,6 +124,7 @@ export function JoinPage() {
     if (phase !== 'active' || !node || !joinTokenRef.current) return;
     const beat = () => {
       const started = performance.now();
+      socketRef.current?.emit(SocketEvents.heartbeat, latencyMs !== null ? { latencyMs } : {});
       void api
         .heartbeat(node.id, joinTokenRef.current!)
         .then(() => setLatencyMs(Math.round(performance.now() - started)))
@@ -183,85 +192,172 @@ export function JoinPage() {
     disconnectSocket();
   }, []);
 
+  function syncCurrentTask() {
+    const first = executingRef.current.keys().next();
+    setCurrentTask(first.done ? null : first.value);
+  }
+
+  function failExecuting(reason: string) {
+    if (!parsed) return;
+    for (const taskId of executingRef.current.keys()) {
+      socketRef.current?.emit(SocketEvents.failTask, {
+        taskId,
+        joinToken: parsed.joinToken,
+        reason,
+      });
+    }
+    executingRef.current.clear();
+    pendingResultRef.current.clear();
+    syncCurrentTask();
+  }
+
+  function createWorker(nodeId: string): Worker {
+    const worker = new VertexWorker();
+    workerRef.current = worker;
+    worker.onmessage = (e: MessageEvent<{ ok: boolean; result?: TaskResult; taskId?: string; error?: string }>) => {
+      const msg = e.data;
+      if (msg.ok && msg.result) {
+        // Do not count completion yet: the backend must validate and ack.
+        pendingResultRef.current.set(msg.result.taskId, msg.result.vertexCount);
+        socketRef.current?.emit(SocketEvents.submitResult, {
+          taskId: msg.result.taskId,
+          joinToken: parsed!.joinToken,
+          vertexCount: msg.result.vertexCount,
+          checksum: msg.result.checksum,
+          data: msg.result.data,
+        });
+      } else if (msg.taskId) {
+        executingRef.current.delete(msg.taskId);
+        syncCurrentTask();
+        socketRef.current?.emit(SocketEvents.failTask, {
+          taskId: msg.taskId,
+          joinToken: parsed!.joinToken,
+          reason: msg.error ?? 'worker error',
+        });
+        setError(`Worker failed a task; it was returned for redistribution. ${msg.error ?? ''}`.trim());
+      }
+    };
+    worker.onerror = (ev: ErrorEvent) => {
+      const message = ev.message || 'unknown worker error';
+      failExecuting(`worker crashed: ${message}`);
+      worker.terminate();
+      if (phaseRef.current === 'active' || phaseRef.current === 'joining') {
+        createWorker(nodeId);
+      }
+      setError(`Worker error: ${message}. Unfinished tasks were returned for redistribution and the worker was restarted.`);
+    };
+    return worker;
+  }
+
   async function join() {
     if (!parsed || !caps || !sessionQuery.data) return;
-    // Gate BEFORE registering: a browser without Web Workers must not leave
-    // an orphan node on the host dashboard.
     if (!caps.webWorker) {
       setError('This browser does not support Web Workers, which Qubro needs to run workloads off the UI thread. Try a current Chrome, Edge, Firefox or Safari.');
       setPhase('error');
       return;
     }
     setPhase('joining');
+    setJoinStep('Registering this device…');
     setError(null);
     let registeredNodeId: string | null = null;
     try {
       const res = await api.joinSession(parsed.sessionId, {
         joinToken: parsed.joinToken,
         deviceFingerprint: deviceFingerprint(),
-        deviceLabel: deviceLabel(),
+        deviceLabel: deviceLabel(deviceInfo),
+        deviceInfo,
         capabilities: caps,
       });
       registeredNodeId = res.node.id;
       setNode(res.node);
       joinTokenRef.current = parsed.joinToken;
+      executingRef.current.clear();
+      pendingResultRef.current.clear();
+      createWorker(res.node.id);
 
-      const worker = new VertexWorker();
-      workerRef.current = worker;
-      worker.onmessage = (e: MessageEvent<{ ok: boolean; result?: TaskResult; taskId?: string; error?: string }>) => {
-        const msg = e.data;
-        if (msg.ok && msg.result) {
-          // Gateway expects { taskId, joinToken, vertexCount, checksum, data }.
-          socketRef.current?.emit(SocketEvents.submitResult, {
-            taskId: msg.result.taskId,
-            joinToken: parsed.joinToken,
-            vertexCount: msg.result.vertexCount,
-            checksum: msg.result.checksum,
-            data: msg.result.data,
-          });
-          setTasksDone((n) => n + 1);
-          setVerticesDone((n) => n + (msg.result?.vertexCount ?? 0));
-          setCurrentTask(null);
-        } else {
-          socketRef.current?.emit(SocketEvents.taskFailed, { taskId: msg.taskId, error: msg.error ?? 'worker error' });
-          setCurrentTask(null);
-        }
-      };
-      worker.onerror = (ev: ErrorEvent) => {
-        setError(`Worker error: ${ev.message}`);
-      };
-
-      // Node socket auth: { joinToken, nodeId }. The server then dispatches
-      // pending tasks itself via task:assigned { task, deadline }.
+      setJoinStep('Connecting securely…');
       const socket = getSocket({ joinToken: parsed.joinToken, nodeId: res.node.id });
       socketRef.current = socket;
-      const executingTaskIds = new Set<string>();
+
       socket.on(SocketEvents.taskAssigned, (payload: { task: TaskPayload; deadline?: string }) => {
-        // Assignment can be replayed after a reconnect; never execute the
-        // same task twice in this node session.
-        if (executingTaskIds.has(payload.task.taskId)) return;
-        executingTaskIds.add(payload.task.taskId);
-        setCurrentTask(payload.task.taskId);
-        // Acknowledge/start the task so the backend records Running +
-        // startedAt and measures real execution time.
+        if (executingRef.current.has(payload.task.taskId)) return;
+        executingRef.current.set(payload.task.taskId, payload.task.vertexCount);
+        syncCurrentTask();
         socket.emit(SocketEvents.claimTask, {
           taskId: payload.task.taskId,
           joinToken: parsed.joinToken,
         });
+        const worker = workerRef.current ?? createWorker(res.node.id);
         worker.postMessage({ task: payload.task, nodeId: res.node.id });
       });
-      socket.on('connect', () => setSocketConnected(true));
-      socket.on('disconnect', () => setSocketConnected(false));
-      socket.on('connect_error', () => setSocketConnected(false));
-      socket.on(SocketEvents.sessionEnded, () => {
-        setError('The host ended this session.');
+      socket.on(SocketEvents.resultAck, (ack: { taskId: string; validated: boolean }) => {
+        const vertices = pendingResultRef.current.get(ack.taskId) ?? executingRef.current.get(ack.taskId) ?? 0;
+        pendingResultRef.current.delete(ack.taskId);
+        executingRef.current.delete(ack.taskId);
+        syncCurrentTask();
+        if (ack.validated) {
+          setTasksDone((n) => n + 1);
+          setVerticesDone((n) => n + vertices);
+        } else {
+          setError('A result was rejected by backend validation and the task was redistributed. It was not counted as completed.');
+        }
+      });
+      socket.on(SocketEvents.failTaskAck, (ack: { taskId: string }) => {
+        executingRef.current.delete(ack.taskId);
+        pendingResultRef.current.delete(ack.taskId);
+        syncCurrentTask();
+      });
+      socket.on('connect', () => {
+        setSocketConnected(true);
+        socket.emit(SocketEvents.heartbeat, {});
+      });
+      socket.on('disconnect', () => {
+        setSocketConnected(false);
+        // Backend requeues this node's unfinished work on disconnect.
+        // Clear local execution state so a legitimate reassignment of the
+        // same task after reconnect is not ignored as a duplicate.
+        executingRef.current.clear();
+        pendingResultRef.current.clear();
+        syncCurrentTask();
+        workerRef.current?.terminate();
+        workerRef.current = null;
+        if (phaseRef.current === 'active') createWorker(res.node.id);
+      });
+      socket.on('connect_error', (err: Error) => {
+        setSocketConnected(false);
+        if (phaseRef.current === 'joining') {
+          setJoinStep(`Connection failed (${err.message}) — retrying…`);
+        }
+      });
+      socket.on(SocketEvents.sessionEnded, (payload: { reason?: string }) => {
+        setError(payload.reason === 'expired' ? 'Session expired.' : 'The host ended this session.');
+        workerRef.current?.terminate();
+        workerRef.current = null;
+        disconnectSocket();
+        setSocketConnected(false);
         setPhase('disconnected');
       });
+
+      // Active only after the authenticated socket actually connects.
+      // The gateway then records the initial heartbeat and marks the
+      // node online on the host dashboard.
+      await new Promise<void>((resolve, reject) => {
+        if (socket.connected) { resolve(); return; }
+        const timer = setTimeout(() => reject(new Error('WebSocket connection timed out. Check that this phone and the backend are reachable on the same network/public URL.')), 20_000);
+        socket.once('connect', () => { clearTimeout(timer); resolve(); });
+        socket.once('connect_error', (err: Error) => {
+          // Unauthorized/gone will not fix itself; transient network
+          // errors get the full timeout/reconnect window.
+          if (/unauthorized|gone/i.test(err.message)) {
+            clearTimeout(timer);
+            reject(err);
+          }
+        });
+      });
+      setSocketConnected(true);
       setJoinedAt(Date.now());
       setPhase('active');
     } catch (e) {
-      // Registration succeeded but local setup failed: unregister so the
-      // host does not wait on a node that will never take tasks.
       if (registeredNodeId) {
         await api.removeNode(registeredNodeId, { joinToken: parsed.joinToken }).catch(() => { /* best effort */ });
         setNode(null);
@@ -269,7 +365,11 @@ export function JoinPage() {
       }
       workerRef.current?.terminate();
       workerRef.current = null;
-      setError(e instanceof ApiError ? e.message : (e as Error).message);
+      disconnectSocket();
+      setSocketConnected(false);
+      executingRef.current.clear();
+      pendingResultRef.current.clear();
+      setError(`Connection failed: ${e instanceof ApiError ? e.message : (e as Error).message}`);
       setPhase('error');
     }
   }
@@ -286,7 +386,11 @@ export function JoinPage() {
     workerRef.current = null;
     disconnectSocket();
     setSocketConnected(false);
+    executingRef.current.clear();
+    pendingResultRef.current.clear();
     setCurrentTask(null);
+    setNode(null);
+    joinTokenRef.current = null;
     setError(null);
     setPhase('disconnected');
     setDisconnecting(false);
@@ -317,7 +421,7 @@ export function JoinPage() {
       return (
         <span className={cn(base, 'text-on-surface-variant')}>
           <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-status-idle" />
-          {phase === 'joining' ? 'Joining…' : 'Not Joined'}
+          {phase === 'joining' ? 'Registering…' : 'Awaiting approval'}
         </span>
       );
     if (phase === 'loading')
@@ -329,7 +433,7 @@ export function JoinPage() {
     return (
       <span className={cn(base, 'text-on-surface-variant')}>
         <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-error" />
-        {phase === 'error' ? 'Error' : 'Disconnected'}
+        {phase === 'error' ? 'Connection failed' : 'Disconnected'}
       </span>
     );
   })();
@@ -341,8 +445,8 @@ export function JoinPage() {
     : '';
 
   const sessionCard = session && (
-    <section aria-label="Connected Computing Session" className={card}>
-      <h2 className="font-headline text-headline-md text-on-surface">Connected Computing Session</h2>
+    <section aria-label="Computing Session" className={card}>
+      <h2 className="font-headline text-headline-md text-on-surface">{phase === 'active' ? 'Connected Computing Session' : 'Session found'}</h2>
       <dl className="divide-y divide-outline-variant rounded border border-outline-variant bg-surface-container-low">
         <div className="flex items-center justify-between gap-gutter-sm px-3 py-2">
           <dt className="font-label text-label-sm text-on-surface-variant">Session ID</dt>
@@ -373,13 +477,15 @@ export function JoinPage() {
       <h2 className="font-headline text-headline-md text-on-surface">Device Information</h2>
       <div className="flex items-center justify-between gap-gutter-sm">
         <span className="flex min-w-0 items-center gap-gutter-sm">
-          <Icon name={deviceIcon(node?.deviceLabel ?? deviceLabel())} className="shrink-0 text-[20px] text-primary" />
+          <Icon name={deviceIcon(node?.deviceLabel ?? deviceLabel(deviceInfo))} className="shrink-0 text-[20px] text-primary" />
           <span className="min-w-0">
             <span className="block truncate font-title text-title-sm text-on-surface">
-              {node?.deviceLabel ?? deviceLabel()}
+              {node?.deviceLabel ?? deviceLabel(deviceInfo)}
             </span>
             <span className="font-body text-body-sm text-on-surface-variant">
-              Mobile Browser · {caps.webGpu ? 'WebGPU detected' : caps.webAssembly ? 'WebAssembly' : 'Web Worker'}
+              {deviceInfo.browser ?? 'Browser unknown'}{deviceInfo.browserVersion ? ` ${deviceInfo.browserVersion}` : ''} · {deviceInfo.operatingSystem ?? 'OS unknown'} · {deviceInfo.networkType ?? 'Network type not reported'}
+              {node ? ` · ID ${node.id.slice(0, 8)}…` : ''}
+              {' · '}{caps.webGpu ? 'WebGPU detected (not used)' : caps.webAssembly ? 'WebAssembly' : 'Web Worker'}
               {caps.batteryLevel !== null
                 ? ` · Battery ${Math.round(caps.batteryLevel * 100)}%${caps.batteryCharging ? ' (charging)' : ''}`
                 : ''}
@@ -397,8 +503,8 @@ export function JoinPage() {
       <div className="grid grid-cols-3 gap-gutter-sm">
         {(
           [
-            ['CPU', `${caps.hardwareConcurrency} Cores`],
-            ['GPU', caps.webGpu ? 'WebGPU' : 'Not detected'],
+            ['CPU', caps.hardwareConcurrency === null ? 'Unknown' : `${caps.hardwareConcurrency} Cores`],
+            ['GPU', caps.webGpu ? 'WebGPU detected · not used' : 'Not detected'],
             ['Memory', caps.deviceMemoryGb !== null ? `~${caps.deviceMemoryGb} GB` : 'Not reported'],
           ] as Array<[string, string]>
         ).map(([label, value]) => (
@@ -466,7 +572,7 @@ export function JoinPage() {
           {phase === 'loading' && (
             <section className={cn(card, 'flex-1 items-center justify-center text-center')}>
               <Icon name="progress_activity" className="animate-spin text-[32px] text-on-surface-variant" />
-              <p className="font-body text-body-md text-on-surface-variant">Resolving join link…</p>
+              <p className="font-body text-body-md text-on-surface-variant">Connecting… resolving this join link and checking the session.</p>
             </section>
           )}
 
@@ -476,7 +582,7 @@ export function JoinPage() {
             <>
               {sessionCard}
               <section className={card}>
-                <h2 className="font-headline text-headline-md text-on-surface">Join session {session.code}?</h2>
+                <h2 className="font-headline text-headline-md text-on-surface">Awaiting approval — join session {session.code}?</h2>
                 <p className="font-body text-body-sm text-on-surface-variant">
                   The host wants this device to run vertex-transformation workloads for the model
                   “{session.modelName ?? 'unnamed model'}” ({formatNumber(session.vertexCount)} vertices).
@@ -496,7 +602,7 @@ export function JoinPage() {
           {phase === 'joining' && (
             <section className={cn(card, 'flex-1 items-center justify-center text-center')}>
               <Icon name="progress_activity" className="animate-spin text-[32px] text-on-surface-variant" />
-              <p className="font-body text-body-md text-on-surface-variant">Registering this device…</p>
+              <p className="font-body text-body-md text-on-surface-variant">{joinStep}</p>
             </section>
           )}
 
@@ -576,8 +682,9 @@ export function JoinPage() {
           {phase === 'error' && (
             <section className={cn(card, 'flex-1 items-center justify-center text-center')}>
               <Icon name="cancel" className="text-[40px] text-on-surface-variant" />
+              <p className="font-title text-title-sm text-on-surface">Connection failed</p>
               <p className="font-body text-body-sm text-on-surface-variant">
-                Ask the host for a fresh QR code — join tokens expire.
+                Check this phone is on the same network for a LAN QR, or ask the host for a fresh QR code if the session expired.
               </p>
             </section>
           )}
@@ -607,6 +714,21 @@ export function JoinPage() {
                 Decline
               </Button>
             </>
+          )}
+          {(phase === 'disconnected' || phase === 'error') && sessionQuery.isSuccess && (
+            <>
+              <Button size="lg" className="min-h-[48px] w-full" onClick={() => { setError(null); setPhase('consent'); }}>
+                <Icon name="refresh" className="text-[18px]" /> Rejoin session
+              </Button>
+              <Button variant="outline" size="lg" className="min-h-[48px] w-full" onClick={() => { setError(null); setPhase('loading'); void sessionQuery.refetch(); }}>
+                Retry connection
+              </Button>
+            </>
+          )}
+          {phase === 'error' && !sessionQuery.isSuccess && (
+            <Button size="lg" className="min-h-[48px] w-full" onClick={() => { setError(null); setPhase('loading'); void sessionQuery.refetch(); }}>
+              <Icon name="refresh" className="text-[18px]" /> Retry connection
+            </Button>
           )}
           {phase === 'active' && (
             <>
@@ -638,8 +760,8 @@ function CapabilityList({ caps, compact }: { caps: Capabilities; compact?: boole
   const rows: Array<{ label: string; value: string; ok: boolean | null }> = [
     { label: 'Web Worker', value: caps.webWorker ? 'Supported' : 'NOT supported', ok: caps.webWorker },
     { label: 'WebAssembly', value: caps.webAssembly ? 'Supported' : 'Not detected', ok: caps.webAssembly },
-    { label: 'WebGPU', value: caps.webGpu ? 'Detected' : 'Not detected — CPU fallback', ok: caps.webGpu },
-    { label: 'CPU cores', value: String(caps.hardwareConcurrency), ok: null },
+    { label: 'WebGPU', value: caps.webGpu ? 'Detected — not used; CPU Web Worker executes' : 'Not detected — CPU Web Worker executes', ok: caps.webGpu },
+    { label: 'CPU cores', value: caps.hardwareConcurrency === null ? 'Not reported by browser' : String(caps.hardwareConcurrency), ok: null },
     { label: 'Memory', value: caps.deviceMemoryGb !== null ? `~${caps.deviceMemoryGb} GB` : 'Not reported by browser', ok: null },
     {
       label: 'Battery',

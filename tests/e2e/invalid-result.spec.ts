@@ -75,6 +75,12 @@ test('invalid result (tampered data, matching checksum) is rejected and the task
           deviceFingerprint: `e2e-${label}-${Date.now()}`,
           deviceLabel: label,
           capabilities: CAPS,
+          deviceInfo: {
+            browser: 'Chromium', browserVersion: '131', operatingSystem: 'Linux',
+            platform: 'Linux', deviceType: 'mobile', networkType: null,
+            language: 'en-IN', timezone: 'Asia/Kolkata',
+            screen: { width: 390, height: 844, pixelRatio: 2 },
+          },
         }),
       });
       expect(r.status).toBe(201);

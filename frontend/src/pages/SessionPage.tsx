@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../services/api';
-import { FRONTEND_ORIGIN } from '../lib/env';
+import { buildJoinUrl } from '../lib/env';
 import { useQubro } from '../store/qubro';
 import { Button } from '../components/ui/button';
 import { Alert, Progress, Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/primitives';
-import { SessionQr } from '../components/qr/SessionQr';
+import { QrPanel } from '../components/qr/QrPanel';
 import { NodeList, TaskTable } from '../components/dashboard/NodeList';
 import { ThroughputChart, WorkloadChart, overallThroughput, workloadByNode } from '../components/dashboard/Charts';
 import { EmptyState, MonoPill, SectionPill, StatCard } from '../components/common/AppShell';
 import { Icon } from '../components/common/Icon';
 import { LiveBadge, SessionStatusBadge, StatusDot } from '../components/common/Status';
-import { cn, copyText, formatBytes, formatNumber } from '../lib/utils';
+import { cn, formatBytes, formatNumber } from '../lib/utils';
 import {
   splitBatches, float32ToBase64, transformVertices, maxAbsDiff,
   FLOAT_TOLERANCE, RESOURCE_LIMITS,
@@ -58,9 +58,11 @@ function transformSummary(t: ReturnType<typeof useQubro.getState>['transform']):
  * the task queue. All state is live store state fed by REST + Socket.IO.
  */
 export function SessionPage() {
+  const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const session = useQubro((s) => s.session);
   const joinToken = useQubro((s) => s.joinToken);
+  const storedJoinUrl = useQubro((s) => s.joinUrl);
   const hostToken = useQubro((s) => s.hostToken);
   const tokens = { hostToken: hostToken ?? undefined, joinToken: joinToken ?? undefined };
   const nodes = useQubro((s) => s.nodes);
@@ -79,7 +81,7 @@ export function SessionPage() {
   const setSession = useQubro((s) => s.setSession);
   const [error, setError] = useState<string | null>(null);
   const [distributing, setDistributing] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
   const [reconstructing, setReconstructing] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   // Unknown ?tab= values used to render no panel at all; fall back to pairing.
@@ -96,12 +98,26 @@ export function SessionPage() {
   useEffect(() => { if (nodesQuery.data) setNodes(nodesQuery.data); }, [nodesQuery.data, setNodes]);
   useEffect(() => { if (tasksQuery.data) setTasks(tasksQuery.data); }, [tasksQuery.data, setTasks]);
 
+  const createNewSession = useMutation({
+    mutationFn: () => api.createSession({
+      resourceMode,
+      ...(model ? { modelName: model.name, vertexCount: model.stats.vertices, transform } : {}),
+    }),
+    onSuccess: (res) => {
+      setSession(res.session, res.joinToken, res.hostToken, res.joinUrl);
+      addActivity('session:created', `Session ${res.session.code} created`);
+      setQrError(null);
+      navigate(`/dashboard/session/${res.session.id}?tab=pairing`);
+    },
+    onError: (e) => setQrError(e instanceof ApiError ? e.message : (e as Error).message),
+  });
+
   const current = sessionQuery.data ?? session;
   const countdown = useCountdown(current?.expiresAt);
   // Join URL carries both the session id (needed for POST /sessions/:id/join)
   // and the join token, separated by a dot. There is no token->session lookup
   // endpoint on the backend, so the token alone cannot resolve the session.
-  const joinUrl = joinToken && id ? `${FRONTEND_ORIGIN}/join/${id}.${joinToken}` : null;
+  const joinUrl = joinToken && id ? buildJoinUrl(id, joinToken, storedJoinUrl) : null;
   const completed = tasks.filter((t) => t.status === 'completed').length;
   const processing = tasks.filter((t) => t.status === 'processing' || t.status === 'assigned').length;
   const pending = tasks.filter((t) => t.status === 'pending').length;
@@ -233,6 +249,19 @@ export function SessionPage() {
     }
   }
 
+  async function disconnectNode(nodeId: string, label: string) {
+    if (!hostToken) return;
+    if (!window.confirm(`Disconnect ${label}? Its unfinished tasks will be redistributed to other connected nodes.`)) return;
+    try {
+      await api.removeNode(nodeId, { hostToken });
+      useQubro.getState().removeNode(nodeId);
+      addActivity('node:left', `Node removed by host: ${label}`);
+      await nodesQuery.refetch();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : (e as Error).message);
+    }
+  }
+
   function downloadTransformed() {
     if (!model?.transformedVertices) return;
     const blob = new Blob([model.transformedVertices.buffer as ArrayBuffer], { type: 'application/octet-stream' });
@@ -254,7 +283,8 @@ export function SessionPage() {
 
   const online = nodes.filter((n) => n.status !== 'offline').length;
   const disconnected = nodes.length - online;
-  const totalCores = nodes.reduce((s, n) => s + n.capabilities.hardwareConcurrency, 0);
+  const totalCores = nodes.filter((n) => n.status !== 'offline').reduce((s, n) => s + (n.capabilities.hardwareConcurrency ?? 0), 0);
+  const unknownCoreNodes = nodes.filter((n) => n.status !== 'offline' && n.capabilities.hardwareConcurrency === null).length;
   const durationMs = (() => {
     const created = tasks.map((t) => new Date(t.createdAt).getTime()).filter(Number.isFinite);
     const done = tasks.filter((t) => t.completedAt).map((t) => new Date(t.completedAt as string).getTime()).filter(Number.isFinite);
@@ -343,41 +373,27 @@ export function SessionPage() {
                 Scan the QR code using your smartphone to join this computing session.
               </p>
             </div>
-            {joinUrl ? (
-              <>
-                <div className="rounded-lg border border-outline-variant bg-surface-container p-gutter-md">
-                  <SessionQr joinUrl={joinUrl} size={224} />
-                </div>
-                <p className="flex flex-wrap items-center justify-center gap-gutter-sm font-body text-body-sm text-on-surface-variant">
-                  <Icon name="timer" className="text-[16px]" /> Token expires in{' '}
-                  <span className="font-mono text-mono-sm tabular-nums text-on-surface">{countdown}</span>
-                  <span>· Session code <span className="font-mono text-mono-sm text-on-surface">{current.code}</span></span>
-                </p>
-                {online > 0 ? (
-                  <p className="flex items-center gap-gutter-sm rounded-lg bg-surface-container-low px-3 py-2.5 font-body text-body-sm text-on-surface" role="status">
-                    <Icon name="check_circle" className="text-[18px]" /> Device successfully connected to session.
-                  </p>
-                ) : (
-                  <p className="flex items-center gap-gutter-sm rounded-lg bg-surface-container-low px-3 py-2.5 font-body text-body-sm text-on-surface-variant" role="status">
-                    <Icon name="progress_activity" className="animate-spin text-[18px]" /> Waiting for device connection…
-                  </p>
-                )}
-                <ol className="grid w-full gap-gutter-sm text-left font-body text-body-sm text-on-surface-variant sm:grid-cols-3">
-                  {['Open your phone camera', 'Scan the QR code', 'Tap Join and approve participation'].map((s, i) => (
-                    <li key={s} className="rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
-                      <span className="font-mono text-mono-sm text-on-surface">{i + 1}</span>
-                      <span className="mt-gutter-xs block">{s}</span>
-                    </li>
-                  ))}
-                </ol>
-              </>
-            ) : (
-              <EmptyState
-                icon="qr_code_2"
-                title="Join link unavailable"
-                body="This session was loaded from the backend without its join token (tokens are shown once at creation). Create a new session from the dashboard to get a fresh QR code."
+            <div className="w-full max-w-md">
+              <QrPanel
+                session={current}
+                joinUrl={joinUrl}
+                onlineDevices={online}
+                countdown={countdown}
+                creating={createNewSession.isPending}
+                error={qrError ?? (!joinToken ? 'This session was loaded without its join token (tokens are shown once at creation). Create a new session for a fresh QR code.' : null)}
+                onCreate={() => { setQrError(null); createNewSession.mutate(); }}
+                onEndSession={() => void revoke()}
+                endDisabled={!hostToken}
               />
-            )}
+            </div>
+            <ol className="grid w-full gap-gutter-sm text-left font-body text-body-sm text-on-surface-variant sm:grid-cols-3">
+              {['Open your phone camera', 'Scan the QR code', 'Tap Join and approve participation'].map((step, i) => (
+                <li key={step} className="rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
+                  <span className="font-mono text-mono-sm text-on-surface">{i + 1}</span>
+                  <span className="mt-gutter-xs block">{step}</span>
+                </li>
+              ))}
+            </ol>
           </section>
 
           <aside className="flex flex-col justify-between gap-gutter-lg rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-5">
@@ -418,26 +434,12 @@ export function SessionPage() {
               </p>
             </div>
             <div className="flex flex-col gap-gutter-sm">
-              <Button
-                size="lg"
-                className="w-full"
-                disabled={!joinUrl}
-                onClick={() => {
-                  if (!joinUrl) return;
-                  void copyText(joinUrl).then((ok) => {
-                    if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); }
-                    else setError('Copy failed in this browser context — select the connection URL above and copy it manually.');
-                  });
-                }}
-              >
-                <Icon name={copied ? 'check' : 'content_copy'} className="text-[18px]" /> {copied ? 'Copied!' : 'Copy Link'}
-              </Button>
-              <Button variant="secondary" size="lg" className="w-full" onClick={() => void revoke()} disabled={!hostToken}>
-                End Session
-              </Button>
               <Button variant="outline" className="w-full" onClick={() => { void tasksQuery.refetch(); void nodesQuery.refetch(); }}>
                 <Icon name="refresh" className="text-[18px]" /> Refresh state
               </Button>
+              <p className="font-body text-body-sm text-on-surface-variant">
+                Copy Link, New Session and End Session are in the QR panel. Preview Mobile opens the same joining URL in a new tab.
+              </p>
             </div>
           </aside>
         </TabsContent>
@@ -452,7 +454,7 @@ export function SessionPage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-gutter-sm">
-              <MonoPill>Total Cores: {formatNumber(totalCores)}</MonoPill>
+              <MonoPill>Known online cores: {formatNumber(totalCores)}{unknownCoreNodes ? ` · ${unknownCoreNodes} unknown` : ''}</MonoPill>
               <Button onClick={() => setTab('pairing')}>+ Pair Node</Button>
             </div>
           </header>
@@ -466,12 +468,12 @@ export function SessionPage() {
             />
           ) : (
             <>
-              <NodeList nodes={nodes} tasks={tasks} />
+              <NodeList nodes={nodes} tasks={tasks} onDisconnect={(node) => void disconnectNode(node.id, node.deviceLabel)} />
               <section aria-label="Share of completed vertices" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
                 <SectionPill>Share of Completed Vertices</SectionPill>
                 <div className="mt-gutter-lg space-y-gutter-md">
                   {nodes.map((n) => {
-                    const share = verticesDone ? Math.round(((contributions.find((c) => c.node === n.deviceLabel)?.vertices ?? 0) / verticesDone) * 100) : 0;
+                    const share = verticesDone ? Math.round(((contributions.find((c) => c.nodeId === n.id)?.vertices ?? 0) / verticesDone) * 100) : 0;
                     return (
                       <div key={n.id}>
                         <div className="mb-gutter-xs flex items-center gap-gutter-sm font-body text-body-md">
@@ -577,7 +579,7 @@ export function SessionPage() {
           <div className="grid grid-cols-1 gap-gutter-md lg:grid-cols-2">
             <WorkloadChart tasks={tasks} />
             <section aria-label="Live event log" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
-              <SectionPill>Live Event Log</SectionPill>
+              <SectionPill>Live Event Log (this browser)</SectionPill>
               {activity.length === 0 ? (
                 <p className="mt-gutter-md flex items-center gap-gutter-sm font-body text-body-sm text-on-surface-variant">
                   <Icon name="hourglass_empty" className="text-[18px]" /> Waiting for nodes — events appear as tasks are assigned and validated.
@@ -679,7 +681,7 @@ export function SessionPage() {
                       contributions.map((c) => {
                         const share = completed ? ((c.tasks / completed) * 100).toFixed(1) : '0.0';
                         return (
-                          <div key={c.node} className="flex items-center justify-between gap-gutter-sm rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2.5">
+                          <div key={c.nodeId} className="flex items-center justify-between gap-gutter-sm rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2.5">
                             <span className="truncate font-title text-title-sm text-on-surface">{c.node}</span>
                             <span className="shrink-0 font-mono text-mono-md tabular-nums text-on-surface">
                               {formatNumber(c.tasks)} tasks · {share}%
@@ -755,8 +757,8 @@ export function SessionPage() {
                 Session <span className="font-mono">{current.code}</span>
               </h2>
               <p className="font-body text-body-sm text-on-surface-variant">
-                <span className="font-mono text-mono-sm">{model?.name ?? current.modelName ?? 'No model loaded'}</span> · {nodes.length} connected worker
-                {nodes.length === 1 ? '' : 's'} · Expires {new Date(current.expiresAt).toLocaleString()}
+                <span className="font-mono text-mono-sm">{model?.name ?? current.modelName ?? 'No model loaded'}</span> · {online} connected worker
+                {online === 1 ? '' : 's'} · {nodes.length} registered · Expires {new Date(current.expiresAt).toLocaleString()}
               </p>
             </div>
             <div className="flex flex-wrap gap-gutter-sm">
@@ -804,7 +806,7 @@ export function SessionPage() {
                 </div>
               </section>
               <section aria-label="Session activity" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
-                <SectionPill>Event Log</SectionPill>
+                <SectionPill>Event Log (this browser)</SectionPill>
                 {activity.length === 0 ? (
                   <p className="mt-gutter-md font-body text-body-sm text-on-surface-variant">No events yet — node joins and task completions will appear here.</p>
                 ) : (

@@ -1,5 +1,6 @@
 import type { NodeInfo, TaskInfo } from '@qubro/shared';
 import { Badge } from '../ui/badge';
+import { Button } from '../ui/button';
 import { EmptyState } from '../common/AppShell';
 import { Icon, deviceIcon } from '../common/Icon';
 import { NodeStatusBadge, TaskStatusBadge } from '../common/Status';
@@ -11,7 +12,7 @@ import { cn, formatNumber, timeAgo } from '../../lib/utils';
  * status pill, surface-container-low stat rows.
  * Every value is real node/task state.
  */
-export function NodeList({ nodes, tasks = [] }: { nodes: NodeInfo[]; tasks?: TaskInfo[] }) {
+export function NodeList({ nodes, tasks = [], onDisconnect }: { nodes: NodeInfo[]; tasks?: TaskInfo[]; onDisconnect?: (node: NodeInfo) => void }) {
   if (nodes.length === 0) {
     return <EmptyState title="No nodes connected yet" body="Create a session and scan the QR code with a phone to add the first compute node." />;
   }
@@ -19,8 +20,11 @@ export function NodeList({ nodes, tasks = [] }: { nodes: NodeInfo[]; tasks?: Tas
     <div className="grid gap-gutter-md md:grid-cols-2 lg:grid-cols-3">
       {nodes.map((n) => {
         const caps = n.capabilities;
-        const assigned = tasks.filter((t) => t.nodeId === n.id).length;
+        const assignedTasks = tasks.filter((t) => t.nodeId === n.id && (t.status === 'assigned' || t.status === 'processing'));
+        const assigned = assignedTasks.length;
         const offline = n.status === 'offline';
+        const processing = !offline && (n.status === 'busy' || assigned > 0);
+        const info = n.deviceInfo;
         return (
           <article
             key={n.id}
@@ -38,12 +42,15 @@ export function NodeList({ nodes, tasks = [] }: { nodes: NodeInfo[]; tasks?: Tas
                 </span>
                 <div className="min-w-0">
                   <h2 className="truncate font-title text-title-sm text-on-surface">{n.deviceLabel}</h2>
-                  <span className="font-mono text-mono-sm text-on-surface-variant">
-                    {caps.hardwareConcurrency} cores · {caps.webWorker ? 'Web Worker' : 'No Web Worker'}
+                  <span className="block truncate font-mono text-mono-sm text-on-surface-variant">
+                    {caps.hardwareConcurrency === null ? 'Cores unknown' : `${caps.hardwareConcurrency} cores`} · {caps.webWorker ? 'Web Worker' : 'No Web Worker'}
+                  </span>
+                  <span className="block truncate font-mono text-mono-sm text-on-surface-variant">
+                    ID {n.id.slice(0, 8)}… · {info?.browser ?? 'Browser unknown'}{info?.browserVersion ? ` ${info.browserVersion}` : ''} · {info?.operatingSystem ?? 'OS unknown'}
                   </span>
                 </div>
               </div>
-              <NodeStatusBadge status={n.status} />
+              <NodeStatusBadge status={processing ? 'busy' : n.status} />
             </div>
 
             <div
@@ -53,10 +60,12 @@ export function NodeList({ nodes, tasks = [] }: { nodes: NodeInfo[]; tasks?: Tas
             >
               {(
                 [
-                  ['PROCESSING', n.status === 'busy' ? 'Active' : offline ? 'Offline' : 'Idle'],
-                  ['ASSIGNED TASKS', formatNumber(assigned)],
+                  ['PROCESSING', processing ? 'Active' : offline ? 'Offline' : 'Idle'],
+                  ['ASSIGNED WORKLOAD', assigned ? `${formatNumber(assigned)} task(s) · ${formatNumber(assignedTasks.reduce((sum, t) => sum + t.vertexCount, 0))} vertices` : 'None'],
                   ['COMPLETED TASKS', formatNumber(n.tasksCompleted)],
                   ['FAILED TASKS', formatNumber(n.tasksFailed)],
+                  ['NETWORK', offline ? 'Disconnected' : info?.networkType ?? 'Connected · type not reported'],
+                  ['DEVICE', info ? `${info.deviceType} · ${info.platform ?? 'platform unknown'}` : 'Not reported'], 
                 ] as Array<[string, string]>
               ).map(([label, value]) => (
                 <div key={label} className="flex justify-between gap-gutter-sm py-2">
@@ -69,7 +78,7 @@ export function NodeList({ nodes, tasks = [] }: { nodes: NodeInfo[]; tasks?: Tas
             <div className="flex flex-wrap gap-gutter-xs">
               <Badge variant={caps.webWorker ? 'success' : 'danger'}>Web Worker{caps.webWorker ? '' : ' — not supported'}</Badge>
               <Badge variant={caps.webAssembly ? 'default' : 'muted'}>WASM{caps.webAssembly ? '' : ' — not detected'}</Badge>
-              <Badge variant={caps.webGpu ? 'default' : 'muted'}>WebGPU{caps.webGpu ? ' detected' : ' — not detected'}</Badge>
+              <Badge variant={caps.webGpu ? 'default' : 'muted'}>WebGPU{caps.webGpu ? ' detected · not used' : ' — not detected'}</Badge>
               {caps.batteryLevel !== null && (
                 <Badge variant={caps.batteryLevel < 0.2 ? 'warning' : 'muted'}>
                   <Icon name={caps.batteryCharging ? 'battery_charging_full' : 'battery_full'} className="text-[14px]" />
@@ -81,7 +90,13 @@ export function NodeList({ nodes, tasks = [] }: { nodes: NodeInfo[]; tasks?: Tas
             <p className="font-body text-body-sm text-on-surface-variant">
               Joined <span className="font-mono text-mono-sm">{timeAgo(n.joinedAt)}</span> · Last heartbeat{' '}
               <span className="font-mono text-mono-sm">{timeAgo(n.lastHeartbeat)}</span>
+              {caps.deviceMemoryGb !== null ? <> · Memory <span className="font-mono text-mono-sm">~{caps.deviceMemoryGb} GB</span></> : <> · Memory not reported</>}
             </p>
+            {onDisconnect && (
+              <Button variant="destructive" size="sm" className="w-full" onClick={() => onDisconnect(n)}>
+                <Icon name="link_off" className="text-[16px]" /> Disconnect device
+              </Button>
+            )}
           </article>
         );
       })}

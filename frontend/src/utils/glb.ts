@@ -40,6 +40,48 @@ export function validateGlbFile(file: File): string | null {
   return null;
 }
 
+const MAX_VERTICES = 10_000_000;
+
+interface GlbJson {
+  extensionsRequired?: string[];
+  meshes?: unknown[];
+  scenes?: unknown[];
+  nodes?: unknown[];
+}
+
+/** Structural GLB validation before GLTFLoader, with clear user errors. */
+export function inspectGlb(buffer: ArrayBuffer): GlbJson {
+  if (!isGlbMagic(buffer)) {
+    throw new GlbError('Not a valid GLB file — the magic bytes are not "glTF". The file may be corrupted or not a binary glTF.');
+  }
+  const view = new DataView(buffer);
+  const version = view.getUint32(4, true);
+  if (version !== 2) throw new GlbError(`Unsupported GLB version ${version}; QUBRO accepts binary glTF 2.0.`);
+  const declaredLength = view.getUint32(8, true);
+  if (declaredLength > buffer.byteLength) {
+    throw new GlbError('This GLB is truncated: its header declares more bytes than the file contains.');
+  }
+  if (buffer.byteLength < 20) throw new GlbError('This GLB is truncated before its JSON chunk.');
+  const jsonLength = view.getUint32(12, true);
+  const jsonType = view.getUint32(16, true);
+  if (jsonType !== 0x4e4f534a) throw new GlbError('This GLB is corrupted: the first chunk is not JSON.');
+  if (20 + jsonLength > buffer.byteLength) throw new GlbError('This GLB is truncated inside its JSON chunk.');
+  let json: GlbJson;
+  try {
+    json = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonLength)).replace(/\0+$/g, '').trim()) as GlbJson;
+  } catch {
+    throw new GlbError('This GLB is corrupted: its JSON chunk cannot be parsed.');
+  }
+  const required = json.extensionsRequired ?? [];
+  if (required.includes('KHR_draco_mesh_compression')) {
+    throw new GlbError('This GLB uses Draco mesh compression, which QUBRO does not decode yet. Export it without Draco compression and upload again.');
+  }
+  if (required.includes('EXT_meshopt_compression')) {
+    throw new GlbError('This GLB uses meshopt compression, which QUBRO does not decode yet. Export it without meshopt compression and upload again.');
+  }
+  return json;
+}
+
 function collectStats(scene: THREE.Group): Omit<ModelStats, 'boundingBox'> {
   let vertices = 0;
   let triangles = 0;
@@ -94,9 +136,7 @@ function depthOf(obj: THREE.Object3D): number {
 
 /** Parse a GLB ArrayBuffer with GLTFLoader and extract stats + packed vertices. */
 export async function parseGlb(buffer: ArrayBuffer): Promise<ParsedModel> {
-  if (!isGlbMagic(buffer)) {
-    throw new GlbError('Not a valid GLB file — the magic bytes are not "glTF". The file may be corrupted or not a binary glTF.');
-  }
+  inspectGlb(buffer);
   const loader = new GLTFLoader();
   let gltf;
   try {
@@ -105,7 +145,11 @@ export async function parseGlb(buffer: ArrayBuffer): Promise<ParsedModel> {
     throw new GlbError(`Could not parse this GLB file: ${(e as Error).message}`);
   }
   const scene = gltf.scene;
+  scene.updateMatrixWorld(true);
   const base = collectStats(scene);
+  if (base.vertices > MAX_VERTICES) {
+    throw new GlbError(`This GLB has ${base.vertices.toLocaleString()} vertices; QUBRO accepts at most ${MAX_VERTICES.toLocaleString()} vertices per model.`);
+  }
   base.animations = gltf.animations.length;
   const box = new THREE.Box3().setFromObject(scene);
   const size = new THREE.Vector3();
@@ -118,17 +162,32 @@ export async function parseGlb(buffer: ArrayBuffer): Promise<ParsedModel> {
       size: [size.x, size.y, size.z],
     },
   };
-  // Extract all vertex positions in traversal order.
+  // Extract world-space vertex positions in traversal order. Applying
+  // each mesh node's matrixWorld keeps distributed output aligned with
+  // the rendered scene for translated/rotated/scaled multi-node models.
   const chunks: Float32Array[] = [];
   let total = 0;
+  const vertex = new THREE.Vector3();
   scene.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
-      const pos = (obj as THREE.Mesh).geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
-      if (pos) {
-        const arr = new Float32Array(pos.array as ArrayLike<number>);
-        chunks.push(arr);
-        total += arr.length;
+      const mesh = obj as THREE.Mesh;
+      const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!pos) return;
+      if (pos.itemSize !== 3) throw new GlbError('This GLB has a POSITION attribute that is not 3D (VEC3).');
+      const indexCount = mesh.geometry.index?.count ?? pos.count;
+      if (indexCount % 3 !== 0) throw new GlbError('This GLB has a non-triangle index count and cannot be processed as a triangle mesh.');
+      const arr = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        vertex.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        if (!Number.isFinite(vertex.x) || !Number.isFinite(vertex.y) || !Number.isFinite(vertex.z)) {
+          throw new GlbError('This GLB contains NaN or infinite vertex coordinates.');
+        }
+        arr[i * 3] = vertex.x;
+        arr[i * 3 + 1] = vertex.y;
+        arr[i * 3 + 2] = vertex.z;
       }
+      chunks.push(arr);
+      total += arr.length;
     }
   });
   const vertices = new Float32Array(total);
@@ -144,17 +203,23 @@ export async function parseGlb(buffer: ArrayBuffer): Promise<ParsedModel> {
 }
 
 /** Build a minimal valid GLB (one triangle) in memory — used by tests and the demo model. */
-export function makeTestGlb(): ArrayBuffer {
-  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+export function makeTestGlb(options: {
+  positions?: Float32Array;
+  node?: Record<string, unknown>;
+  extensionsRequired?: string[];
+  empty?: boolean;
+} = {}): ArrayBuffer {
+  const positions = options.positions ?? new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
   const indices = new Uint16Array([0, 1, 2]);
   const json = {
     asset: { version: '2.0', generator: 'qubro-test' },
+    ...(options.extensionsRequired ? { extensionsRequired: options.extensionsRequired } : {}),
     scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [{ mesh: 0 }],
-    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    scenes: [{ nodes: options.empty ? [] : [0] }],
+    nodes: options.empty ? [] : [{ mesh: 0, ...(options.node ?? {}) }],
+    meshes: options.empty ? [] : [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
     accessors: [
-      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+      { bufferView: 0, componentType: 5126, count: positions.length / 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
       { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' },
     ],
     bufferViews: [
@@ -177,6 +242,7 @@ export function makeTestGlb(): ArrayBuffer {
   dv.setUint32(8, total, true);
   dv.setUint32(12, jsonBytes.length + jsonPad, true);
   dv.setUint32(16, 0x4e4f534a, true);
+  new Uint8Array(out, 20, jsonBytes.length + jsonPad).fill(0x20);
   new Uint8Array(out, 20, jsonBytes.length).set(jsonBytes);
   const binOff = 20 + jsonBytes.length + jsonPad;
   dv.setUint32(binOff, binBytes.length + binPad, true);

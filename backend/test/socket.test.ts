@@ -55,7 +55,7 @@ async function connected(socket: Socket): Promise<void> {
 describe('socket gateway', () => {
   it('rejects sockets with a bad token', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1', { connectSocket: false });
     const bad = connect({ joinToken: 'wrong-token-wrong-token-wrong-token-0000', nodeId });
     const err = (await waitFor(bad, 'connect_error')) as Error;
     expect(err.message).toMatch(/unauthorized/);
@@ -63,7 +63,7 @@ describe('socket gateway', () => {
 
   it('join → assign → result flow over sockets, host sees completion', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1', { connectSocket: false });
 
     const host = connect({ hostToken: session.hostToken, sessionId: session.id });
     await connected(host);
@@ -97,8 +97,8 @@ describe('socket gateway', () => {
 
   it('node disconnect redistributes its unfinished tasks to another node', async () => {
     const session = await createSession(t.api);
-    const a = await joinNode(t.api, session, 'phone-a');
-    const b = await joinNode(t.api, session, 'phone-b');
+    const a = await joinNode(t, session, 'phone-a', { connectSocket: false });
+    const b = await joinNode(t, session, 'phone-b', { connectSocket: false });
 
     const socketA = connect({ joinToken: session.joinToken, nodeId: a.nodeId });
     await connected(socketA);
@@ -149,14 +149,14 @@ describe('socket gateway', () => {
 
   it('heartbeat sweeper marks stale nodes offline and requeues their tasks', async () => {
     const session = await createSession(t.api);
-    const a = await joinNode(t.api, session, 'phone-a');
+    const a = await joinNode(t, session, 'phone-a', );
     const created = await t.api
       .post('/api/tasks')
       .set('x-host-token', session.hostToken)
       .send(taskBody(session.id, 10))
       .expect(201);
     expect(created.body.task.nodeId).toBe(a.nodeId);
-    const b = await joinNode(t.api, session, 'phone-b');
+    const b = await joinNode(t, session, 'phone-b', );
 
     // Simulate 3 missed heartbeats (45 s) for node A.
     await t.server.prisma.node.update({
@@ -182,7 +182,7 @@ describe('socket gateway', () => {
 
   it('session end emits session:ended and drops sockets', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1', { connectSocket: false });
     const host = connect({ hostToken: session.hostToken, sessionId: session.id });
     await connected(host);
     const node = connect({ joinToken: session.joinToken, nodeId });

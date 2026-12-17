@@ -1,5 +1,5 @@
 import type { PrismaClient, Session } from '@prisma/client';
-import type { Capabilities, SessionInfo, TransformDescriptor } from '@qubro/shared';
+import type { Capabilities, DeviceInfo, SessionInfo, TransformDescriptor } from '@qubro/shared';
 import { env } from '../config/env.js';
 import { ApiError } from '../middleware/errors.js';
 import { generateSessionCode, generateToken, hashToken, verifyToken } from '../utils/tokens.js';
@@ -32,7 +32,7 @@ export interface JoinSessionInput {
   joinToken: string;
   deviceFingerprint: string;
   deviceLabel?: string;
-  deviceInfo?: Record<string, unknown>;
+  deviceInfo?: DeviceInfo;
   capabilities: Capabilities;
 }
 
@@ -174,11 +174,9 @@ export class SessionService {
       throw ApiError.unauthorized('invalid join token');
     }
     const { node, deduped } = await this.nodes.registerNode(sessionId, input);
-    if (!deduped) {
-      this.emitter.toSession(sessionId, 'node:joined', {
-        node: this.nodes.toNodeInfo(node),
-      });
-    }
+    // Deliberately no node:joined here. Registration is not connection:
+    // the gateway emits node:joined only after authenticated socket
+    // connection + the initial heartbeat.
     return { nodeId: node.id, deduped };
   }
 

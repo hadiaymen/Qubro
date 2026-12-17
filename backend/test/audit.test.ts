@@ -58,9 +58,9 @@ describe('QR join validation', () => {
 
   it('multiple distinct devices can join one session', async () => {
     const session = await createSession(t.api);
-    const a = await joinNode(t.api, session, 'phone-a');
-    const b = await joinNode(t.api, session, 'phone-b');
-    const c = await joinNode(t.api, session, 'phone-c');
+    const a = await joinNode(t, session, 'phone-a');
+    const b = await joinNode(t, session, 'phone-b');
+    const c = await joinNode(t, session, 'phone-c');
     expect(new Set([a.nodeId, b.nodeId, c.nodeId]).size).toBe(3);
   });
 
@@ -84,7 +84,7 @@ describe('QR join validation', () => {
 describe('session lifecycle cleanup', () => {
   it('sweeper expires untouched sessions: tasks failed, nodes offline, join 410', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     const created = await t.api
       .post('/api/tasks')
       .set('x-host-token', session.hostToken)
@@ -126,7 +126,7 @@ describe('session lifecycle cleanup', () => {
 
   it('overdue assigned tasks are requeued by the sweep (restart backstop)', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     const created = await t.api
       .post('/api/tasks')
       .set('x-host-token', session.hostToken)
@@ -158,7 +158,7 @@ describe('session lifecycle cleanup', () => {
 describe('task engine hardening', () => {
   it('rejects task creation when data does not match vertexCount', async () => {
     const session = await createSession(t.api);
-    await joinNode(t.api, session, 'phone-1');
+    await joinNode(t, session, 'phone-1');
     const body = taskBody(session.id, 10);
     await t.api
       .post('/api/tasks')
@@ -176,7 +176,7 @@ describe('task engine hardening', () => {
 
   it('concurrent duplicate results: exactly one 200, the rest 409 (never 500)', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     const body = taskBody(session.id, 20);
     const created = await t.api
       .post('/api/tasks')
@@ -198,7 +198,7 @@ describe('task engine hardening', () => {
 
   it('a late requeue never resurrects a completed task', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     const body = taskBody(session.id, 10);
     const created = await t.api
       .post('/api/tasks')
@@ -220,7 +220,7 @@ describe('task engine hardening', () => {
 
   it('heartbeat revival dispatches pending tasks to the revived node', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     await t.server.prisma.node.update({ where: { id: nodeId }, data: { status: 'offline' } });
     const created = await t.api
       .post('/api/tasks')
@@ -242,7 +242,7 @@ describe('task engine hardening', () => {
 
   it('stop cancels unfinished tasks, keeps the session live, host-only', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     // Balanced cap is 2 concurrent: third task stays pending.
     for (let i = 0; i < 3; i++) {
       await t.api
@@ -285,7 +285,7 @@ describe('task engine hardening', () => {
 
   it('results are readable after completion and survive node removal', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     const body = taskBody(session.id, 10);
     const created = await t.api
       .post('/api/tasks')
@@ -378,7 +378,7 @@ describe('HTTP hardening', () => {
 describe('socket hardening', () => {
   it('rejects browser sockets from a foreign origin', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     const socket = ioClient(t.baseUrl, {
       auth: { joinToken: session.joinToken, nodeId },
       transports: ['websocket'],
@@ -402,7 +402,7 @@ describe('socket hardening', () => {
 
   it('malformed result payload is a client error, not an invalid result', async () => {
     const session = await createSession(t.api);
-    const { nodeId } = await joinNode(t.api, session, 'phone-1');
+    const { nodeId } = await joinNode(t, session, 'phone-1');
     const created = await t.api
       .post('/api/tasks')
       .set('x-host-token', session.hostToken)

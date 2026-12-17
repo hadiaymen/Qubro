@@ -6,6 +6,7 @@ const node = (id: string, label: string): NodeInfo => ({
   id,
   sessionId: 'sess-1',
   deviceLabel: label,
+  deviceInfo: null,
   capabilities: { webWorker: true, webAssembly: true, webGpu: false, hardwareConcurrency: 8, deviceMemoryGb: 4, batteryLevel: 0.8, batteryCharging: false, online: true },
   status: 'online',
   tasksCompleted: 0,
@@ -22,7 +23,7 @@ const task = (id: string, status: TaskInfo['status']): TaskInfo => ({
 
 describe('Zustand store transitions', () => {
   beforeEach(() => {
-    useQubro.setState({ nodes: [], tasks: [], activity: [], session: null, joinToken: null, results: {}, taskPayloads: {} });
+    useQubro.setState({ nodes: [], tasks: [], activity: [], session: null, sessionId: null, joinToken: null, joinUrl: null, hostToken: null, results: {}, taskPayloads: {} });
   });
 
   it('upserts nodes without duplicates', () => {
@@ -70,7 +71,7 @@ describe('Zustand store transitions', () => {
   it('ending a session clears tokens and session-scoped state (no stale QR/nodes)', () => {
     const s = useQubro.getState();
     const session = { id: 'sess-1', code: 'ABC123' } as SessionInfo;
-    s.setSession(session, 'join-tok', 'host-tok');
+    s.setSession(session, 'join-tok', 'host-tok', 'https://qubro.vercel.app/join/sess-1.join-tok');
     s.upsertNode(node('n1', 'Phone A'));
     s.upsertTask(task('t1', 'completed'));
     s.addResult({ taskId: 't1', sessionId: 'sess-1', nodeId: 'n1', vertexCount: 1, checksum: 'abc', data: 'AAAA' });
@@ -78,6 +79,8 @@ describe('Zustand store transitions', () => {
     const after = useQubro.getState();
     expect(after.session).toBeNull();
     expect(after.joinToken).toBeNull();
+    expect(after.joinUrl).toBeNull();
+    expect(after.sessionId).toBeNull();
     expect(after.hostToken).toBeNull();
     expect(after.nodes).toEqual([]);
     expect(after.tasks).toEqual([]);

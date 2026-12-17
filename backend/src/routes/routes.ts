@@ -28,6 +28,7 @@ export function createRoutes(prisma: PrismaClient, c: Controllers): Router {
   router.use(createIpRateLimit());
 
   router.get('/health', wrap(c.health));
+  router.get('/network-info', wrap(c.networkInfo));
 
   router.post(
     '/sessions',

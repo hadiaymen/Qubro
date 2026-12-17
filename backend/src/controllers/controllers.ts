@@ -6,6 +6,7 @@ import { toTaskInfo, type TaskService } from '../services/taskService.js';
 import { verifyToken } from '../utils/tokens.js';
 import type { Emitter } from '../services/emitter.js';
 import { SocketEvents } from '@qubro/shared';
+import { getNetworkInfo, joinUrlFor } from '../utils/network.js';
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
@@ -17,6 +18,7 @@ export function wrap(handler: AsyncHandler) {
 }
 
 export interface Controllers {
+  networkInfo: AsyncHandler;
   createSession: AsyncHandler;
   getSession: AsyncHandler;
   joinSession: AsyncHandler;
@@ -43,9 +45,20 @@ export interface ControllerDeps {
 
 export function createControllers(deps: ControllerDeps): Controllers {
   return {
+    networkInfo: async (_req, res) => {
+      res.json({ network: getNetworkInfo() });
+    },
+
     createSession: async (req, res) => {
       const result = await deps.sessions.createSession(req.body);
-      res.status(201).json(result);
+      res.status(201).json({
+        ...result,
+        // Null in local dev when no LAN address/config exists; the
+        // frontend then shows an explicit LAN configuration error rather
+        // than encoding localhost into a phone QR code.
+        joinUrl: joinUrlFor(result.session.id, result.joinToken),
+        network: getNetworkInfo(),
+      });
     },
 
     getSession: async (req, res) => {
@@ -56,11 +69,12 @@ export function createControllers(deps: ControllerDeps): Controllers {
 
     joinSession: async (req, res) => {
       const { nodeId, deduped } = await deps.sessions.joinSession(req.params.id, req.body);
-      const node = await deps.nodes.getNode(nodeId);
-      // A freshly joined node may be able to take pending tasks.
-      await deps.tasks.dispatchPending(req.params.id);
+      // Registration alone does not dispatch: the gateway dispatches after
+      // socket connection + heartbeat. A deduped node that already has a
+      // live socket may take pending work immediately.
+      if (deps.nodes.hasSocket(nodeId)) await deps.tasks.dispatchPending(req.params.id);
       res.status(deduped ? 200 : 201).json({
-        node: deps.nodes.toNodeInfo(node),
+        node: await deps.nodes.getNodeInfo(nodeId),
         deduped,
       });
     },
@@ -110,7 +124,7 @@ export function createControllers(deps: ControllerDeps): Controllers {
       const { node: updated, cameOnline } = await deps.nodes.heartbeat(node.id);
       // A node revived by heartbeat may be able to take pending tasks.
       if (cameOnline) await deps.tasks.dispatchPending(node.sessionId);
-      res.json({ node: deps.nodes.toNodeInfo(updated) });
+      res.json({ node: await deps.nodes.getNodeInfo(updated.id) });
     },
 
     deleteNode: async (req, res) => {

@@ -60,7 +60,10 @@ export function nodeCanAccept(
   taskVertexCount: number,
   mode: ResourceMode,
 ): boolean {
-  if (node.status !== 'online') return false;
+  if (node.status !== 'online' && node.status !== 'busy') return false;
+  // Registration alone is not online: a task is only assigned when the
+  // authenticated real-time connection is present to receive it.
+  if (!node.hasSocket) return false;
   if (!node.capabilities.webWorker) return false;
   const limits = RESOURCE_LIMITS[mode];
   if (node.activeTasks >= limits.maxConcurrentTasksPerNode) return false;

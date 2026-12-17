@@ -72,6 +72,6 @@ describe('route smoke: every route renders without crashing', () => {
       <Routes><Route path="/join/:token" element={<JoinPage />} /></Routes>,
       '/join/sess-1.abc123token-xyz',
     );
-    expect(screen.getByText(/Resolving join link/)).toBeTruthy();
+    expect(screen.getByText(/Connecting… resolving this join link/)).toBeTruthy();
   });
 });
