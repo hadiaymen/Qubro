@@ -1,0 +1,34 @@
+# QUBRO backend — Render Blueprint (repo root, for Render Blueprints).
+# Identical copy kept at backend/render.yaml for reference.
+# The build runs from the repo root because the backend depends on the
+# @qubro/shared npm workspace package.
+services:
+  - type: web
+    name: qubro-backend
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: >-
+      npm install --legacy-peer-deps &&
+      npm run build --workspace=@qubro/shared &&
+      npx prisma generate --schema=backend/prisma/schema.prisma &&
+      npm run build --workspace=@qubro/backend
+    startCommand: >-
+      cd backend && npx prisma migrate deploy && npm start
+    healthCheckPath: /api/health
+    envVars:
+      # PostgreSQL connection string. Supabase Postgres (primary) or a
+      # Render Postgres instance. Set this in the Render dashboard —
+      # never commit the real value. See backend/README.md (DB choice).
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      # Exact frontend origin allowed by CORS.
+      - key: FRONTEND_URL
+        value: https://qubro.vercel.app
+      - key: SESSION_TTL_MINUTES
+        value: "120"
+      - key: NODE_ENV
+        value: production
+      # PORT is set automatically by Render.

@@ -1,0 +1,74 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { useQubro } from '../store/qubro';
+import type { NodeInfo, TaskInfo } from '@qubro/shared';
+
+const node = (id: string, label: string): NodeInfo => ({
+  id,
+  sessionId: 'sess-1',
+  deviceLabel: label,
+  capabilities: { webWorker: true, webAssembly: true, webGpu: false, hardwareConcurrency: 8, deviceMemoryGb: 4, batteryLevel: 0.8, batteryCharging: false, online: true },
+  status: 'online',
+  tasksCompleted: 0,
+  tasksFailed: 0,
+  lastHeartbeat: new Date().toISOString(),
+  joinedAt: new Date().toISOString(),
+});
+
+const task = (id: string, status: TaskInfo['status']): TaskInfo => ({
+  id, sessionId: 'sess-1', nodeId: null, operation: 'vertex-transform',
+  vertexOffset: 0, vertexCount: 10, status, retryCount: 0,
+  createdAt: new Date().toISOString(), completedAt: null,
+});
+
+describe('Zustand store transitions', () => {
+  beforeEach(() => {
+    useQubro.setState({ nodes: [], tasks: [], activity: [], session: null, joinToken: null, results: {}, taskPayloads: {} });
+  });
+
+  it('upserts nodes without duplicates', () => {
+    const s = useQubro.getState();
+    s.upsertNode(node('n1', 'Phone A'));
+    s.upsertNode(node('n1', 'Phone A (renamed)'));
+    s.upsertNode(node('n2', 'Phone B'));
+    expect(useQubro.getState().nodes).toHaveLength(2);
+    expect(useQubro.getState().nodes[0].deviceLabel).toBe('Phone A (renamed)');
+  });
+
+  it('removes a node on disconnect', () => {
+    const s = useQubro.getState();
+    s.upsertNode(node('n1', 'Phone A'));
+    s.removeNode('n1');
+    expect(useQubro.getState().nodes).toHaveLength(0);
+  });
+
+  it('upserts tasks and tracks status transitions', () => {
+    const s = useQubro.getState();
+    s.upsertTask(task('t1', 'pending'));
+    s.upsertTask(task('t1', 'processing'));
+    s.upsertTask(task('t1', 'completed'));
+    expect(useQubro.getState().tasks).toHaveLength(1);
+    expect(useQubro.getState().tasks[0].status).toBe('completed');
+  });
+
+  it('records activity newest-first, capped at 100', () => {
+    const s = useQubro.getState();
+    for (let i = 0; i < 105; i++) s.addActivity('test', `event ${i}`);
+    const a = useQubro.getState().activity;
+    expect(a).toHaveLength(100);
+    expect(a[0].message).toBe('event 104');
+  });
+
+  it('stores a result and resets with the session', () => {
+    const s = useQubro.getState();
+    s.addResult({ taskId: 't1', sessionId: 'sess-1', nodeId: 'n1', vertexCount: 1, checksum: 'abc', data: 'AAAA' });
+    expect(useQubro.getState().results['t1']).toBeDefined();
+    s.resetSession();
+    expect(useQubro.getState().results).toEqual({});
+    expect(useQubro.getState().nodes).toEqual([]);
+  });
+
+  it('resource mode changes are stored', () => {
+    useQubro.getState().setResourceMode('high');
+    expect(useQubro.getState().resourceMode).toBe('high');
+  });
+});

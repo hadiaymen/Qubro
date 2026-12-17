@@ -1,0 +1,123 @@
+# QUBRO — Deployment
+
+## Live URLs
+
+| Piece | URL | Host |
+|---|---|---|
+| Frontend | https://qubro.vercel.app | Vercel project `qubro` (Git-linked to `hadiaymen/Qubro`, root directory `frontend/`) |
+| Backend | https://qubro-backend.onrender.com | Render web service `qubro-backend` (free, Singapore) |
+| Source | https://github.com/hadiaymen/Qubro | GitHub, branch `main` |
+
+Domain status: `qubro.vercel.app` is the Vercel-assigned production domain
+for the `qubro` project. `www.qudronodes.vercel.app` was requested but is a
+different Vercel-assigned subdomain — it is **not** attached to this project
+and is not claimed as live. Attaching it would require a project named
+`qudronodes` (or a user-owned custom domain pointed at Vercel).
+
+> ⚠️ Backend status: the Render service is created but **not healthy until
+> `DATABASE_URL` is set** (see "The one manual step" below). Until then
+> `GET /api/health` will not return `db: ok`, and the frontend will show
+> its "backend not reachable" state. The frontend itself is fully live.
+
+## The one manual step — production `DATABASE_URL` (user action)
+
+The backend needs a Postgres connection string. The stored Supabase
+credential is the service-role API key, not a Postgres password, so this
+value cannot be derived automatically — copy it from the dashboard:
+
+1. Open the Supabase dashboard → your project → **Settings → Database**.
+2. Under **Connection string**, copy the **URI** (use the *Session pooler*
+   URI if offered — Render free tier is IPv4-only and the direct
+   `db.<ref>.supabase.co` host may resolve IPv6-only). Replace
+   `[YOUR-PASSWORD]` with the database password you set when creating the
+   project (reset it there if forgotten).
+3. Open Render → service **`qubro-backend`** → **Environment** → add
+   `DATABASE_URL` = that URI → **Save Changes** (this triggers a redeploy).
+4. On start the service runs `prisma migrate deploy`, then serves.
+   Verify: `curl https://qubro-backend.onrender.com/api/health`
+   → expect `{"status":"ok","db":"ok",...}` (first request after idle can
+   take ~50 s on the free tier while the service wakes).
+
+Never commit the real value; `.env.example` files list names only.
+
+## Frontend (Vercel)
+
+- Project `qubro`, Git-linked to `hadiaymen/Qubro` `main`, root directory
+  `frontend/`. Every push to `main` auto-deploys production.
+- Build settings live in `frontend/vercel.json`:
+  - install: `cd .. && npm install --legacy-peer-deps --include=dev && npm run build --workspace=@qubro/shared`
+    (root install is required — plain `npm install` crashes in npm's
+    arborist on this workspace; `@qubro/shared` must be built before the
+    frontend type-checks against its `dist/*.d.ts`)
+  - build: `npm run build` (`tsc -b && vite build`), output `dist/`
+  - SPA rewrite: all paths → `/index.html` (so `/dashboard`,
+    `/join/<token>` etc. serve the app)
+- Fonts are embedded as base64 data URIs in
+  `frontend/src/styles/index.css` because this repo is published via a
+  text-only snapshot push that cannot carry binary `.woff2` files. The
+  source font files stay local in `frontend/public/fonts/` (gitignored).
+- Env vars (Production + Preview + Development):
+
+  | Name | Value |
+  |---|---|
+  | `VITE_API_URL` | `https://qubro-backend.onrender.com` |
+  | `VITE_WS_URL` | `https://qubro-backend.onrender.com` |
+
+  These are baked in at build time — changing them requires a redeploy.
+
+## Backend (Render)
+
+- Service `qubro-backend`, free Node web service, Singapore region,
+  repo `hadiaymen/Qubro`, branch `main`, auto-deploy on commit.
+  Blueprint: `render.yaml` at the repo root (copy in `backend/render.yaml`).
+- Build (from repo root — the backend depends on the `@qubro/shared`
+  workspace package):
+  `npm install --legacy-peer-deps && npm run build --workspace=@qubro/shared && npx prisma generate --schema=backend/prisma/schema.prisma && npm run build --workspace=@qubro/backend`
+- Start: `cd backend && npx prisma migrate deploy && npm start`
+  (migrations run on every start; they are idempotent).
+- Health check path: `/api/health`.
+- Env vars (names only):
+
+  | Name | Notes |
+  |---|---|
+  | `DATABASE_URL` | **Missing — user must set it (see above)** |
+  | `SESSION_SECRET` | Long random value generated at service creation; never committed |
+  | `FRONTEND_URL` | `https://qubro.vercel.app` (exact CORS origin) |
+  | `SESSION_TTL_MINUTES` | `120` |
+  | `NODE_ENV` | `production` |
+  | `PORT` | Set automatically by Render |
+
+## Publishing source (GitHub)
+
+A real `git push` is not possible from the Muse VM (no credentials), so
+the repo is published with the GitHub connector's **snapshot push**
+(text/UTF-8 files only, ≤2,000 files / 16 MiB): tracked + unignored
+untracked files, excluding `node_modules/`, `dist/`, `design/`, `.env`,
+`*.tsbuildinfo`, and the binary font files (embedded instead, see above).
+Each snapshot is one commit on `main`; local Git history is not preserved
+on GitHub. Vercel and Render both auto-deploy from `main`, so a snapshot
+push is also a deploy trigger for both.
+
+## Local run
+
+```bash
+cp .env.example .env        # fill in real values (names only in the example)
+npm install --legacy-peer-deps
+npm run build --workspace=@qubro/shared
+npm run dev:backend         # backend on :4000 (needs DATABASE_URL)
+npm run dev:frontend        # frontend on :5173
+```
+
+Tests: `npm test` (workspaces), Playwright E2E in `tests/`
+(`cd tests && npm install && npx playwright install chromium && npm test`).
+
+## Rollback
+
+- **Frontend:** Vercel → project `qubro` → Deployments → previous
+  production deployment → **Promote to Production** (instant, no rebuild).
+- **Backend:** Render → `qubro-backend` → Deploys → previous deploy →
+  **Rollback**. Note migrations already applied are not reverted —
+  check `backend/prisma/migrations/` before rolling back across a schema
+  change.
+- **Source:** snapshot pushes are ordinary commits on `main`; revert the
+  commit on GitHub (web UI) and both hosts redeploy the reverted state.

@@ -1,0 +1,49 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Build output
+dist/
+build/
+out/
+.next/
+
+# Env / secrets — NEVER commit
+.env
+.env.*
+!.env.example
+
+# Prisma
+*.db
+*.db-journal
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Test / coverage
+coverage/
+playwright-report/
+test-results/
+
+# Stitch references are design-only (not shipped)
+design/
+
+# Local scratch
+*.local
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# Font binaries are embedded as base64 data URIs in
+# frontend/src/styles/index.css (text-only snapshot push cannot carry
+# binaries); the .woff2 sources stay local only.
+frontend/public/fonts/

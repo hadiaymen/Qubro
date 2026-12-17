@@ -1,0 +1,147 @@
+// QUBRO — Prisma schema (PostgreSQL). See ARCHITECTURE.md §5.
+// GLB binaries and large result payloads are NOT stored here: task payloads
+// hold only small batches (base64 vertices, capped by RESOURCE_LIMITS) and
+// TaskResult stores the validated result data for v1 small batches.
+// Object storage is a documented v2 step.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SessionStatus {
+  active
+  ended
+  expired
+}
+
+enum NodeStatus {
+  online
+  offline
+  busy
+}
+
+enum TaskStatus {
+  pending
+  assigned
+  processing
+  completed
+  failed
+  requeued
+}
+
+enum ResourceMode {
+  low
+  balanced
+  high
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String?  @unique
+  createdAt DateTime @default(now())
+
+  @@map("users")
+}
+
+model Session {
+  id            String        @id @default(cuid())
+  code          String        @unique // e.g. QUBRO-82941
+  joinTokenHash String        @unique
+  hostTokenHash String
+  status        SessionStatus @default(active)
+  resourceMode  ResourceMode  @default(balanced)
+  modelName     String?
+  vertexCount   Int           @default(0)
+  transform     Json?
+  expiresAt     DateTime
+  createdAt     DateTime      @default(now())
+
+  nodes        Node[]
+  tasks        Task[]
+  activityLogs ActivityLog[]
+
+  @@index([status, expiresAt])
+  @@map("sessions")
+}
+
+model Node {
+  id                String     @id @default(cuid())
+  sessionId         String
+  deviceFingerprint String
+  deviceLabel       String     @default("Unknown device")
+  deviceInfo        Json       @default("{}")
+  capabilities      Json
+  status            NodeStatus @default(online)
+  lastHeartbeat     DateTime   @default(now())
+  tasksCompleted    Int        @default(0)
+  tasksFailed       Int        @default(0)
+  joinedAt          DateTime   @default(now())
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tasks   Task[]
+  results TaskResult[]
+
+  @@unique([sessionId, deviceFingerprint])
+  @@index([sessionId, status])
+  @@map("nodes")
+}
+
+model Task {
+  id             String     @id @default(cuid())
+  sessionId      String
+  nodeId         String?
+  operation      String     @default("vertex-transform")
+  vertexOffset   Int
+  vertexCount    Int
+  payload        Json
+  status         TaskStatus @default(pending)
+  retryCount     Int        @default(0)
+  failedNodeIds  Json       @default("[]")
+  deadline       DateTime?
+  lastError      String?
+  createdAt      DateTime   @default(now())
+  completedAt    DateTime?
+
+  session Session    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  node    Node?      @relation(fields: [nodeId], references: [id], onDelete: SetNull)
+  result  TaskResult?
+
+  @@index([sessionId, status])
+  @@index([nodeId, status])
+  @@map("tasks")
+}
+
+model TaskResult {
+  id          String   @id @default(cuid())
+  taskId      String   @unique
+  nodeId      String
+  checksum    String
+  vertexCount Int
+  data        String // base64 Float32Array, v1 small batches only
+  validated   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  @@map("task_results")
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  sessionId String?
+  type      String
+  message   String
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  session Session? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("activity_logs")
+}

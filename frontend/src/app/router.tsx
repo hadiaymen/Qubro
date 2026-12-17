@@ -1,0 +1,34 @@
+import { lazy, Suspense } from 'react';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { AppShell } from '../components/common/AppShell';
+import { LandingPage } from '../pages/LandingPage';
+
+const DashboardPage = lazy(() => import('../pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const ModelPage = lazy(() => import('../pages/ModelPage').then((m) => ({ default: m.ModelPage })));
+const SessionPage = lazy(() => import('../pages/SessionPage').then((m) => ({ default: m.SessionPage })));
+const JoinPage = lazy(() => import('../pages/JoinPage').then((m) => ({ default: m.JoinPage })));
+const SettingsPage = lazy(() => import('../pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+
+function Fallback() {
+  return <p className="py-gutter-xl text-center font-body text-body-sm text-secondary-text">Loading…</p>;
+}
+
+export const router = createBrowserRouter([
+  {
+    element: <AppShell />,
+    children: [
+      { path: '/', element: <LandingPage /> },
+      { path: '/dashboard', element: <Suspense fallback={<Fallback />}><DashboardPage /></Suspense> },
+      { path: '/dashboard/model', element: <Suspense fallback={<Fallback />}><ModelPage /></Suspense> },
+      { path: '/dashboard/session/:id', element: <Suspense fallback={<Fallback />}><SessionPage /></Suspense> },
+      { path: '/settings', element: <Suspense fallback={<Fallback />}><SettingsPage /></Suspense> },
+    ],
+  },
+  // Mobile node route intentionally outside the desktop shell.
+  { path: '/join/:token', element: <Suspense fallback={<Fallback />}><JoinPage /></Suspense> },
+  { path: '*', element: <AppShell /> },
+]);
+
+export function AppRouter() {
+  return <RouterProvider router={router} />;
+}

@@ -1,0 +1,174 @@
+import { create } from 'zustand';
+import type { NodeInfo, ResourceMode, SessionInfo, TaskInfo, TaskPayload, TaskResult, TransformDescriptor } from '@qubro/shared';
+import type { SocketStatus } from '../services/socket';
+import type { ModelStats } from '../utils/glb';
+
+export interface ActivityItem {
+  id: string;
+  at: string;
+  type: string;
+  message: string;
+}
+
+export interface ModelState {
+  name: string;
+  sizeBytes: number;
+  stats: ModelStats;
+  /** Packed vertex positions (x,y,z) extracted from the GLB. */
+  vertices: Float32Array;
+  /** Object URL of the uploaded GLB, for the R3F preview. */
+  objectUrl: string;
+  /** Transformed vertices after a completed run (distributed or local). */
+  transformedVertices: Float32Array | null;
+  /** Comparison of distributed vs local execution, when both exist. */
+  comparison: { maxDiff: number; withinTolerance: boolean; checkedAt: string } | null;
+}
+
+export interface QubroState {
+  socketStatus: SocketStatus;
+  session: SessionInfo | null;
+  joinToken: string | null;
+  /** Host token (needed for task creation / revocation / host socket auth). */
+  hostToken: string | null;
+  nodes: NodeInfo[];
+  tasks: TaskInfo[];
+  activity: ActivityItem[];
+  model: ModelState | null;
+  /** Task payloads the host created (input vertices per batch), keyed by taskId. */
+  taskPayloads: Record<string, TaskPayload>;
+  /** Validated node results, keyed by taskId. */
+  results: Record<string, TaskResult>;
+  transform: TransformDescriptor;
+  resourceMode: ResourceMode;
+  settings: { autoRequeue: boolean; showCompletedTasks: boolean };
+  setSocketStatus: (s: SocketStatus) => void;
+  setSession: (s: SessionInfo | null, joinToken?: string | null, hostToken?: string | null) => void;
+  setNodes: (n: NodeInfo[]) => void;
+  upsertNode: (n: NodeInfo) => void;
+  removeNode: (id: string) => void;
+  setTasks: (t: TaskInfo[]) => void;
+  upsertTask: (t: TaskInfo) => void;
+  addActivity: (type: string, message: string) => void;
+  clearActivity: () => void;
+  setModel: (m: ModelState | null) => void;
+  setTaskPayloads: (p: Record<string, TaskPayload>) => void;
+  /**
+   * Record a distribution's tasks and their payloads in ONE store update.
+   * Setting them separately let a render observe tasks (plus a fast node's
+   * already-arrived result) with payloads still empty, and reconstruction
+   * zero-filled the missing batch. Payloads merge so payloads from an
+   * earlier distribution in the same session stay available for its tasks.
+   */
+  setTasksAndPayloads: (t: TaskInfo[], p: Record<string, TaskPayload>) => void;
+  addResult: (r: TaskResult) => void;
+  setTransform: (t: TransformDescriptor) => void;
+  setResourceMode: (m: ResourceMode) => void;
+  setSettings: (p: Partial<QubroState['settings']>) => void;
+  setTransformed: (v: Float32Array | null, comparison?: QubroState['model'] extends infer M ? (M extends { comparison: infer C } ? C : never) : never) => void;
+  resetSession: () => void;
+}
+
+let activitySeq = 0;
+
+const TOKEN_KEY = 'qubro-host-tokens';
+interface StoredTokens { sessionId: string; joinToken: string; hostToken: string }
+function loadStoredTokens(): StoredTokens | null {
+  try {
+    const raw = sessionStorage.getItem(TOKEN_KEY);
+    return raw ? (JSON.parse(raw) as StoredTokens) : null;
+  } catch {
+    return null;
+  }
+}
+function saveStoredTokens(t: StoredTokens | null): void {
+  try {
+    if (t) sessionStorage.setItem(TOKEN_KEY, JSON.stringify(t));
+    else sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage unavailable — tokens live in memory only */
+  }
+}
+const storedTokens = loadStoredTokens();
+
+export const useQubro = create<QubroState>()((set) => ({
+  socketStatus: 'disconnected',
+  session: null,
+  joinToken: storedTokens?.joinToken ?? null,
+  hostToken: storedTokens?.hostToken ?? null,
+  nodes: [],
+  tasks: [],
+  activity: [],
+  model: null,
+  taskPayloads: {},
+  results: {},
+  transform: { type: 'scale', scale: [1.5, 1.5, 1.5] },
+  resourceMode: 'balanced',
+  settings: { autoRequeue: true, showCompletedTasks: true },
+  setSocketStatus: (socketStatus) => set({ socketStatus }),
+  setSession: (session, joinToken, hostToken) =>
+    set((s) => {
+      // Tokens not passed in are preserved (e.g. refetching session data).
+      const jt = joinToken ?? s.joinToken;
+      const ht = hostToken ?? s.hostToken;
+      if (session && jt && ht) saveStoredTokens({ sessionId: session.id, joinToken: jt, hostToken: ht });
+      else if (!session) saveStoredTokens(null);
+      return { session, joinToken: jt, hostToken: ht };
+    }),
+  setNodes: (nodes) => set({ nodes }),
+  upsertNode: (node) =>
+    set((s) => ({
+      nodes: s.nodes.some((n) => n.id === node.id)
+        ? s.nodes.map((n) => (n.id === node.id ? node : n))
+        : [...s.nodes, node],
+    })),
+  removeNode: (id) => set((s) => ({ nodes: s.nodes.filter((n) => n.id !== id) })),
+  setTasks: (tasks) => set({ tasks }),
+  upsertTask: (task) =>
+    set((s) => ({
+      tasks: s.tasks.some((t) => t.id === task.id)
+        ? s.tasks.map((t) => (t.id === task.id ? task : t))
+        : [...s.tasks, task],
+    })),
+  addActivity: (type, message) =>
+    set((s) => ({
+      activity: [
+        { id: `act-${Date.now()}-${activitySeq++}`, at: new Date().toISOString(), type, message },
+        ...s.activity,
+      ].slice(0, 100),
+    })),
+  clearActivity: () => set({ activity: [] }),
+  setModel: (model) => set({ model }),
+  setTaskPayloads: (taskPayloads) => set({ taskPayloads }),
+  setTasksAndPayloads: (tasks, taskPayloads) =>
+    set((s) => {
+      // Merge, never downgrade: a fast node's socket/polling updates may
+      // already have advanced a created task to completed while its POST
+      // was in flight; the creation response carries the stale 'assigned'
+      // snapshot and must not clobber that newer state (polling cannot
+      // repair it — React Query structural sharing reuses the previous
+      // data reference, so the sync effect would not re-run).
+      const known = new Map(s.tasks.map((t) => [t.id, t]));
+      const sessionId = tasks[0]?.sessionId;
+      // Keep earlier tasks from this session (a previous distribution);
+      // drop any stale tasks left over from another session.
+      const merged = s.tasks.filter(
+        (t) => t.sessionId === sessionId && !tasks.some((c) => c.id === t.id),
+      );
+      for (const t of tasks) merged.push(known.get(t.id) ?? t);
+      return { tasks: merged, taskPayloads: { ...s.taskPayloads, ...taskPayloads } };
+    }),
+  addResult: (result) => set((s) => ({ results: { ...s.results, [result.taskId]: result } })),
+  setTransform: (transform) => set({ transform }),
+  setResourceMode: (resourceMode) => set({ resourceMode }),
+  setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
+  setTransformed: (transformedVertices, comparison) =>
+    set((s) =>
+      s.model
+        ? { model: { ...s.model, transformedVertices, comparison: comparison ?? s.model.comparison } }
+        : s,
+    ),
+  resetSession: () => {
+    saveStoredTokens(null);
+    set({ session: null, joinToken: null, hostToken: null, nodes: [], tasks: [], taskPayloads: {}, results: {} });
+  },
+}));

@@ -1,0 +1,104 @@
+import type { NextFunction, Request, Response } from 'express';
+import { z } from 'zod';
+import { ApiError } from './errors.js';
+
+/**
+ * Validate req.body against a Zod schema. On failure responds 400 with the
+ * first issue per field; on success replaces req.body with the parsed value.
+ */
+export function validateBody<T extends z.ZodTypeAny>(schema: T) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+      next(ApiError.badRequest(`invalid request body: ${issues.join('; ')}`));
+      return;
+    }
+    req.body = parsed.data;
+    next();
+  };
+}
+
+/** Shared Zod schemas for request bodies. */
+
+export const transformDescriptorSchema = z
+  .object({
+    type: z.enum(['scale', 'rotate', 'translate', 'custom-matrix']),
+    scale: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+    rotate: z
+      .object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() })
+      .optional(),
+    translate: z
+      .tuple([z.number().finite(), z.number().finite(), z.number().finite()])
+      .optional(),
+    matrix: z.array(z.number().finite()).length(16).optional(),
+  })
+  .superRefine((d, ctx) => {
+    // Mirror shared validateTransformDescriptor so bad descriptors fail fast.
+    const need = (cond: boolean, message: string): void => {
+      if (!cond) ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+    };
+    if (d.type === 'scale') need(!!d.scale, 'scale transform needs scale [sx, sy, sz]');
+    if (d.type === 'rotate') need(!!d.rotate, 'rotate transform needs rotate {x, y, z}');
+    if (d.type === 'translate')
+      need(!!d.translate, 'translate transform needs translate [tx, ty, tz]');
+    if (d.type === 'custom-matrix')
+      need(!!d.matrix, 'custom-matrix transform needs matrix (16 numbers)');
+  });
+
+export const capabilitiesSchema = z.object({
+  webWorker: z.boolean(),
+  webAssembly: z.boolean(),
+  webGpu: z.boolean(),
+  hardwareConcurrency: z.number().int().min(1).max(1024),
+  deviceMemoryGb: z.number().nullable(),
+  batteryLevel: z.number().min(0).max(1).nullable(),
+  batteryCharging: z.boolean().nullable(),
+  online: z.boolean(),
+});
+
+export const createSessionSchema = z.object({
+  resourceMode: z.enum(['low', 'balanced', 'high']).optional(),
+  modelName: z.string().min(1).max(200).optional(),
+  vertexCount: z.number().int().min(0).max(10_000_000).optional(),
+  transform: transformDescriptorSchema.optional(),
+});
+
+export const joinSessionSchema = z.object({
+  joinToken: z.string().min(10).max(200),
+  deviceFingerprint: z.string().min(1).max(200),
+  deviceLabel: z.string().min(1).max(200).optional(),
+  deviceInfo: z.record(z.unknown()).optional(),
+  capabilities: capabilitiesSchema,
+});
+
+export const createTaskSchema = z.object({
+  sessionId: z.string().min(1),
+  operation: z.literal('vertex-transform').optional(),
+  vertexOffset: z.number().int().min(0),
+  vertexCount: z.number().int().min(1).max(1_000_000),
+  transform: transformDescriptorSchema,
+  data: z.string().min(1).max(20_000_000),
+});
+
+export const claimTaskSchema = z.object({
+  nodeId: z.string().min(1),
+  joinToken: z.string().min(10).max(200),
+});
+
+export const submitResultSchema = z.object({
+  nodeId: z.string().min(1),
+  joinToken: z.string().min(10).max(200),
+  vertexCount: z.number().int().min(1).max(1_000_000),
+  checksum: z.string().regex(/^[0-9a-f]{64}$/i, 'checksum must be a SHA-256 hex string'),
+  data: z.string().min(1).max(20_000_000),
+});
+
+export const heartbeatSchema = z.object({
+  joinToken: z.string().min(10).max(200),
+});
+
+export const nodeActionSchema = z.object({
+  joinToken: z.string().min(10).max(200).optional(),
+  hostToken: z.string().min(10).max(200).optional(),
+});

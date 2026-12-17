@@ -1,0 +1,159 @@
+import type { PrismaClient, Session } from '@prisma/client';
+import type { Capabilities, SessionInfo, TransformDescriptor } from '@qubro/shared';
+import { env } from '../config/env.js';
+import { ApiError } from '../middleware/errors.js';
+import { generateSessionCode, generateToken, hashToken, verifyToken } from '../utils/tokens.js';
+import type { ActivityService } from './activity.js';
+import type { Emitter } from './emitter.js';
+import type { NodeService } from './nodeService.js';
+
+export function toSessionInfo(session: Session): SessionInfo {
+  return {
+    id: session.id,
+    code: session.code,
+    status: session.status,
+    resourceMode: session.resourceMode,
+    modelName: session.modelName,
+    vertexCount: session.vertexCount,
+    transform: (session.transform as TransformDescriptor | null) ?? null,
+    expiresAt: session.expiresAt.toISOString(),
+    createdAt: session.createdAt.toISOString(),
+  };
+}
+
+export interface CreateSessionInput {
+  resourceMode?: 'low' | 'balanced' | 'high';
+  modelName?: string;
+  vertexCount?: number;
+  transform?: TransformDescriptor;
+}
+
+export interface JoinSessionInput {
+  joinToken: string;
+  deviceFingerprint: string;
+  deviceLabel?: string;
+  deviceInfo?: Record<string, unknown>;
+  capabilities: Capabilities;
+}
+
+/**
+ * Session lifecycle (ARCH §3): 256-bit join + host tokens, SHA-256 hashed
+ * before storage, TTL default 2 h (SESSION_TTL_MINUTES), revocation on
+ * DELETE. Tokens are returned to the caller exactly once, at creation.
+ */
+export class SessionService {
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly activity: ActivityService,
+    private readonly nodes: NodeService,
+    private readonly emitter: Emitter,
+  ) {}
+
+  async createSession(input: CreateSessionInput): Promise<{
+    session: SessionInfo;
+    joinToken: string;
+    hostToken: string;
+  }> {
+    const joinToken = generateToken();
+    const hostToken = generateToken();
+    const expiresAt = new Date(Date.now() + env.sessionTtlMinutes * 60_000);
+
+    // Session code is human-facing (QUBRO-xxxxx); retry on the rare collision.
+    let session: Session | null = null;
+    for (let attempt = 0; attempt < 5 && !session; attempt++) {
+      try {
+        session = await this.prisma.session.create({
+          data: {
+            code: generateSessionCode(),
+            joinTokenHash: hashToken(joinToken),
+            hostTokenHash: hashToken(hostToken),
+            resourceMode: input.resourceMode ?? 'balanced',
+            modelName: input.modelName ?? null,
+            vertexCount: input.vertexCount ?? 0,
+            transform: input.transform
+              ? JSON.parse(JSON.stringify(input.transform))
+              : undefined,
+            expiresAt,
+          },
+        });
+      } catch (err) {
+        if (attempt === 4) throw err;
+      }
+    }
+    if (!session) throw new Error('failed to create session');
+
+    await this.activity.log(session.id, 'session:created', `session ${session.code} created`, {
+      resourceMode: session.resourceMode,
+      expiresAt: expiresAt.toISOString(),
+    });
+    const info = toSessionInfo(session);
+    this.emitter.toSession(session.id, 'session:created', { session: info });
+    return { session: info, joinToken, hostToken };
+  }
+
+  async getSession(sessionId: string): Promise<Session> {
+    const session = await this.prisma.session.findUnique({ where: { id: sessionId } });
+    if (!session) throw ApiError.notFound('session not found');
+    return session;
+  }
+
+  /** Throws 410 when the session is ended/expired; lazily marks expiry. */
+  async assertLive(session: Session): Promise<void> {
+    if (session.status === 'ended') throw ApiError.gone('session has ended');
+    if (session.status === 'expired' || session.expiresAt.getTime() <= Date.now()) {
+      if (session.status !== 'expired') {
+        await this.prisma.session.update({
+          where: { id: session.id },
+          data: { status: 'expired' },
+        });
+        await this.activity.log(session.id, 'session:expired', 'session expired');
+        this.emitter.toSession(session.id, 'session:ended', {
+          sessionId: session.id,
+          reason: 'expired',
+        });
+      }
+      throw ApiError.gone('session token has expired');
+    }
+  }
+
+  /**
+   * Join a session as a compute node. Verifies the join token, then registers
+   * the node with duplicate protection: the same device fingerprint in the
+   * same session returns the existing node record (deduped: true).
+   */
+  async joinSession(
+    sessionId: string,
+    input: JoinSessionInput,
+  ): Promise<{ nodeId: string; deduped: boolean }> {
+    const session = await this.getSession(sessionId);
+    await this.assertLive(session);
+    if (!verifyToken(input.joinToken, session.joinTokenHash)) {
+      throw ApiError.unauthorized('invalid join token');
+    }
+    const { node, deduped } = await this.nodes.registerNode(sessionId, input);
+    if (!deduped) {
+      this.emitter.toSession(sessionId, 'node:joined', {
+        node: this.nodes.toNodeInfo(node),
+      });
+    }
+    return { nodeId: node.id, deduped };
+  }
+
+  /** End + revoke a session: tokens stop working, sockets are dropped. */
+  async endSession(sessionId: string): Promise<void> {
+    const session = await this.getSession(sessionId);
+    if (session.status === 'ended') return;
+    await this.prisma.session.update({
+      where: { id: sessionId },
+      data: { status: 'ended', expiresAt: new Date() },
+    });
+    // Unfinished tasks of an ended session are failed, never silently lost.
+    await this.prisma.task.updateMany({
+      where: { sessionId, status: { in: ['pending', 'assigned', 'processing', 'requeued'] } },
+      data: { status: 'failed', lastError: 'session ended', nodeId: null },
+    });
+    await this.activity.log(sessionId, 'session:ended', `session ${session.code} ended`);
+    this.emitter.toSession(sessionId, 'session:ended', { sessionId, reason: 'ended' });
+    this.emitter.disconnectSession(sessionId);
+  }
+}
