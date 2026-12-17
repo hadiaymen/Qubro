@@ -4,7 +4,7 @@
 
 | Piece | URL | Host |
 |---|---|---|
-| Frontend | https://qubro.vercel.app | Vercel project `qubro` (root directory `frontend/`; source-file deployment — see below) |
+| Frontend | https://qubro.vercel.app | Vercel project `qubro` (source-file deployment from repo root — see below) |
 | Backend | https://qubro-backend.onrender.com | Render web service `qubro-backend` (free, Singapore) |
 | Source | https://github.com/hadiaymen/Qubro | GitHub, branch `main` |
 
@@ -42,7 +42,9 @@ Never commit the real value; `.env.example` files list names only.
 
 ## Frontend (Vercel)
 
-- Project `qubro`, root directory `frontend/`.
+- Project `qubro`, deployed from the repo root (root `vercel.json`).
+  `frontend/vercel.json` carries the equivalent settings for when the
+  project is Git-linked with root directory `frontend/`.
 - ⚠️ Not Git-linked yet: linking failed with "you need to install the
   GitHub integration first" — the Vercel GitHub app does not have access
   to the new `hadiaymen/Qubro` repo. Until the user adds that repo in
@@ -50,12 +52,13 @@ Never commit the real value; `.env.example` files list names only.
   pushes to `main` do **not** auto-deploy the frontend; production was
   deployed from source files through the Vercel connector (Vercel builds
   server-side). Render auto-deploys from `main` regardless.
-- Build settings live in `frontend/vercel.json`:
-  - install: `cd .. && npm install --legacy-peer-deps --include=dev && npm run build --workspace=@qubro/shared`
+- Build settings live in the root `vercel.json` (and equivalently in
+  `frontend/vercel.json` with `cd ..` for a Git-linked `frontend/` root):
+  - install: `npm install --legacy-peer-deps --include=dev && npm run build --workspace=@qubro/shared`
     (root install is required — plain `npm install` crashes in npm's
     arborist on this workspace; `@qubro/shared` must be built before the
     frontend type-checks against its `dist/*.d.ts`)
-  - build: `npm run build` (`tsc -b && vite build`), output `dist/`
+  - build: `npm run build --workspace=@qubro/frontend` (`tsc -b && vite build`), output `frontend/dist/`
   - SPA rewrite: all paths → `/index.html` (so `/dashboard`,
     `/join/<token>` etc. serve the app)
 - Fonts: Inter + Source Code Pro load from Google Fonts CDN and the
