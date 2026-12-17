@@ -4,9 +4,15 @@
 
 | Piece | URL | Host |
 |---|---|---|
-| Frontend | https://qubro.vercel.app | Vercel project `qubro` (source-file deployment from repo root — see below) |
+| Frontend | https://qubro.vercel.app | Vercel project `qubro` |
 | Backend | https://qubro-backend.onrender.com | Render web service `qubro-backend` (free, Singapore) |
 | Source | https://github.com/hadiaymen/Qubro | GitHub, branch `main` |
+
+V2 release (17 Dec 2026): GitHub commit
+`aca943ee67855f06a9424c52e3e15b4f0fd6b45f`; Vercel production deployment
+`dpl_2u61pjdRDdMhJXGqcG4K6syRfFSt` (READY, aliases include
+`qubro.vercel.app`); Render deploy `dep-dchvpgou01pc73cf2s3g` ended
+`update_failed` because `DATABASE_URL` is still missing.
 
 Domain status: `qubro.vercel.app` is the Vercel-assigned production domain
 for the `qubro` project. `www.qudronodes.vercel.app` was requested but is a
@@ -45,13 +51,14 @@ Never commit the real value; `.env.example` files list names only.
 - Project `qubro`, deployed from the repo root (root `vercel.json`).
   `frontend/vercel.json` carries the equivalent settings for when the
   project is Git-linked with root directory `frontend/`.
-- ⚠️ Not Git-linked yet: linking failed with "you need to install the
+- ⚠️ Not persistently Git-linked yet: linking failed with "you need to install the
   GitHub integration first" — the Vercel GitHub app does not have access
   to the new `hadiaymen/Qubro` repo. Until the user adds that repo in
   Vercel → Settings → Git (or the GitHub app's repository selection),
-  pushes to `main` do **not** auto-deploy the frontend; production was
-  deployed from source files through the Vercel connector (Vercel builds
-  server-side). Render auto-deploys from `main` regardless.
+  pushes to `main` do **not** auto-deploy the frontend. The v2 production
+  deployment was nevertheless created through the Vercel connector with an
+  explicit Git source (`hadiaymen/Qubro@main`, commit `aca943ee…`) and built
+  server-side to READY.
 - Build settings live in the root `vercel.json` (and equivalently in
   `frontend/vercel.json` with `cd ..` for a Git-linked `frontend/` root):
   - install: `npm install --legacy-peer-deps --include=dev && npm run build --workspace=@qubro/shared`
@@ -105,9 +112,9 @@ the repo is published with the GitHub connector's **snapshot push**
 untracked files, excluding `node_modules/`, `dist/`, `design/`, `.env`,
 `*.tsbuildinfo`, and the binary font files (embedded instead, see above).
 Each snapshot is one commit on `main`; local Git history is not preserved
-on GitHub. Vercel and Render both auto-deploy from `main`, so a snapshot
-push is also a deploy trigger for Render (frontend auto-deploy needs the
-GitHub integration step above).
+on GitHub. A snapshot push does not by itself prove either host deployed:
+verify Render's deploy list and create/verify the Vercel production
+deployment explicitly until persistent Git integration is enabled.
 
 ## Local run
 
