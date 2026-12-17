@@ -252,13 +252,20 @@ Additional acceptance evidence:
 
 ### Production checks
 
-- Frontend before v5 deployment: `https://qubro.vercel.app/` returned HTTP 200.
+- Frontend v5 deployment: `dpl_83EadFpcbTAC5DAm5dcmGk2aDEAN`, READY,
+  production, aliased to `https://qubro.vercel.app`.
+  Deployment URL: `https://qubro-4v157z61d-hadi-aymen.vercel.app`.
+- Live routes `/`, `/dashboard`, `/dashboard/model`, `/settings`, and
+  `/join/test123` returned HTTP 200 after deployment.
+- Live JS chunks were checked for CREATE, hidden-model copy, minimum-node and
+  preparation controls, Stage 2–5 labels, minimum-node status, and
+  transformation controls.
 - Backend health: `https://qubro-backend.onrender.com/api/health` timed out
   after 60 seconds with zero bytes received.
 - Production session/QR verification: **BLOCKED** by missing Render
   `DATABASE_URL`.
-- GitHub commit: **PENDING**.
-- Vercel deployment: **PENDING**.
+- GitHub implementation commit: `4799a1e925f4520fb5031ac69517a9e4c74ed7dd` on `main`, verified as remote head after snapshot-push.
+- Vercel deployment: `dpl_83EadFpcbTAC5DAm5dcmGk2aDEAN` (READY, production).
 
 ## Remaining limitations
 
