@@ -8,11 +8,12 @@
 | Backend | https://qubro-backend.onrender.com | Render web service `qubro-backend` (free, Singapore) |
 | Source | https://github.com/hadiaymen/Qubro | GitHub, branch `main` |
 
-V2 release (17 Dec 2026): GitHub commit
-`aca943ee67855f06a9424c52e3e15b4f0fd6b45f`; Vercel production deployment
-`dpl_2u61pjdRDdMhJXGqcG4K6syRfFSt` (READY, aliases include
+V3 verification release (17 Dec 2026): GitHub implementation commit
+`bd9e8c12032248b27ab4cc95c086f64978ff7c7e`; Vercel production deployment
+`dpl_EbAfQQTEjzimQr6Zbi5gydVuVLHs` (READY, aliases include
 `qubro.vercel.app`); Render deploy `dep-dchvpgou01pc73cf2s3g` ended
-`update_failed` because `DATABASE_URL` is still missing.
+`update_failed` because `DATABASE_URL` is still missing. See
+`REPORT-V3.md` for the full verification record.
 
 Domain status: `qubro.vercel.app` is the Vercel-assigned production domain
 for the `qubro` project. `www.qudronodes.vercel.app` was requested but is a
