@@ -4,7 +4,7 @@
 
 | Piece | URL | Host |
 |---|---|---|
-| Frontend | https://qubro.vercel.app | Vercel project `qubro` (Git-linked to `hadiaymen/Qubro`, root directory `frontend/`) |
+| Frontend | https://qubro.vercel.app | Vercel project `qubro` (root directory `frontend/`; source-file deployment — see below) |
 | Backend | https://qubro-backend.onrender.com | Render web service `qubro-backend` (free, Singapore) |
 | Source | https://github.com/hadiaymen/Qubro | GitHub, branch `main` |
 
@@ -42,8 +42,14 @@ Never commit the real value; `.env.example` files list names only.
 
 ## Frontend (Vercel)
 
-- Project `qubro`, Git-linked to `hadiaymen/Qubro` `main`, root directory
-  `frontend/`. Every push to `main` auto-deploys production.
+- Project `qubro`, root directory `frontend/`.
+- ⚠️ Not Git-linked yet: linking failed with "you need to install the
+  GitHub integration first" — the Vercel GitHub app does not have access
+  to the new `hadiaymen/Qubro` repo. Until the user adds that repo in
+  Vercel → Settings → Git (or the GitHub app's repository selection),
+  pushes to `main` do **not** auto-deploy the frontend; production was
+  deployed from source files through the Vercel connector (Vercel builds
+  server-side). Render auto-deploys from `main` regardless.
 - Build settings live in `frontend/vercel.json`:
   - install: `cd .. && npm install --legacy-peer-deps --include=dev && npm run build --workspace=@qubro/shared`
     (root install is required — plain `npm install` crashes in npm's
@@ -52,8 +58,9 @@ Never commit the real value; `.env.example` files list names only.
   - build: `npm run build` (`tsc -b && vite build`), output `dist/`
   - SPA rewrite: all paths → `/index.html` (so `/dashboard`,
     `/join/<token>` etc. serve the app)
-- Fonts are embedded as base64 data URIs in
-  `frontend/src/styles/index.css` because this repo is published via a
+- Fonts: Inter + Source Code Pro load from Google Fonts CDN and the
+  Material Symbols subset is embedded as a base64 data URI in
+  `frontend/src/styles/index.css`, because this repo is published via a
   text-only snapshot push that cannot carry binary `.woff2` files. The
   source font files stay local in `frontend/public/fonts/` (gitignored).
 - Env vars (Production + Preview + Development):
@@ -96,7 +103,8 @@ untracked files, excluding `node_modules/`, `dist/`, `design/`, `.env`,
 `*.tsbuildinfo`, and the binary font files (embedded instead, see above).
 Each snapshot is one commit on `main`; local Git history is not preserved
 on GitHub. Vercel and Render both auto-deploy from `main`, so a snapshot
-push is also a deploy trigger for both.
+push is also a deploy trigger for Render (frontend auto-deploy needs the
+GitHub integration step above).
 
 ## Local run
 
@@ -120,4 +128,4 @@ Tests: `npm test` (workspaces), Playwright E2E in `tests/`
   check `backend/prisma/migrations/` before rolling back across a schema
   change.
 - **Source:** snapshot pushes are ordinary commits on `main`; revert the
-  commit on GitHub (web UI) and both hosts redeploy the reverted state.
+  commit on GitHub (web UI) and Render redeploys the reverted state (frontend needs a manual redeploy until Git-linking is enabled).
