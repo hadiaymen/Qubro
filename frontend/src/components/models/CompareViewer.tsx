@@ -11,7 +11,7 @@ export function clampDivider(pct: number): number {
 }
 
 /**
- * Before/after comparison (binding-07 results): two R3F viewports with a
+ * Before/after comparison (export results language): two R3F viewports with a
  * draggable divider. Left = original vertices (muted), right = the real
  * reconstructed transformed vertices (active). Drag with pointer, or use
  * the labelled range control (keyboard accessible). The two cameras are
@@ -57,28 +57,28 @@ export function CompareViewer({
       >
         {/* Right layer: transformed (reconstructed) vertices */}
         <div className="absolute inset-0">
-          <Suspense fallback={<div className="flex h-full items-center justify-center bg-main-bg font-body text-body-sm text-secondary-text">Loading viewer…</div>}>
-            <ModelViewer vertices={transformed} pointsColor="#EEEEEE" height={height} />
+          <Suspense fallback={<div className="flex h-full items-center justify-center bg-surface-container-low font-body text-body-sm text-on-surface-variant">Loading viewer…</div>}>
+            <ModelViewer vertices={transformed} pointsColor="#18181B" height={height} />
           </Suspense>
         </div>
         {/* Left layer: original vertices, clipped at the divider */}
         <div className="absolute inset-0" style={{ clipPath: `inset(0 ${100 - pos}% 0 0)` }}>
-          <Suspense fallback={<div className="flex h-full items-center justify-center bg-main-bg font-body text-body-sm text-secondary-text">Loading viewer…</div>}>
-            <ModelViewer vertices={original} pointsColor="#858585" height={height} />
+          <Suspense fallback={<div className="flex h-full items-center justify-center bg-surface-container-low font-body text-body-sm text-on-surface-variant">Loading viewer…</div>}>
+            <ModelViewer vertices={original} pointsColor="#A1A1AA" height={height} />
           </Suspense>
         </div>
 
-        <span className="absolute left-3 top-3 rounded-full border-2 border-secondary-border bg-primary-panel px-gutter-md py-gutter-xs font-label text-label-sm text-primary-text">
+        <span className="absolute left-3 top-3 rounded-full border border-outline-variant bg-surface-container px-2.5 py-1 font-label text-label-sm text-on-surface">
           Original · <span className="font-mono tabular-nums">{formatNumber(original.length / 3)} verts</span>
         </span>
-        <span className="absolute right-3 top-3 rounded-full bg-active-element px-gutter-md py-gutter-xs font-label text-label-sm text-on-active-element">
+        <span className="absolute right-3 top-3 rounded-full bg-primary px-2.5 py-1 font-label text-label-sm text-on-primary">
           Transformed · <span className="font-mono tabular-nums">{formatNumber(transformed.length / 3)} verts</span>
         </span>
 
-        <div aria-hidden className="absolute inset-y-0 w-0.5 bg-active-element" style={{ left: `${pos}%` }} />
+        <div aria-hidden className="absolute inset-y-0 w-0.5 bg-primary" style={{ left: `${pos}%` }} />
         <div
           aria-hidden
-          className="absolute top-1/2 flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-primary-border bg-primary-panel text-primary-text"
+          className="absolute top-1/2 flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-outline-variant bg-surface-container text-on-surface shadow"
           style={{ left: `${pos}%` }}
         >
           <Icon name="swap_horiz" className="text-[20px]" />
@@ -86,7 +86,7 @@ export function CompareViewer({
       </div>
 
       <div className="mt-gutter-md flex flex-wrap items-center gap-gutter-md">
-        <label className="flex min-w-56 flex-1 items-center gap-gutter-md font-body text-body-sm text-secondary-text">
+        <label className="flex min-w-56 flex-1 items-center gap-gutter-md font-body text-body-sm text-on-surface-variant">
           Comparison divider
           <input
             type="range"
@@ -95,7 +95,7 @@ export function CompareViewer({
             value={Math.round(pos)}
             onChange={(e) => setPos(clampDivider(Number(e.target.value)))}
             aria-label="Comparison divider position"
-            className="flex-1 accent-[#EEEEEE]"
+            className="flex-1 accent-[#18181B]"
           />
           <span className="font-mono text-mono-sm tabular-nums">{Math.round(pos)}%</span>
         </label>
@@ -105,7 +105,7 @@ export function CompareViewer({
           </Badge>
         )}
       </div>
-      <p className="mt-gutter-xs font-body text-body-sm text-secondary-text">Drag the divider to compare. Each viewport orbits independently — drag inside a side to rotate it.</p>
+      <p className="mt-gutter-xs font-body text-body-sm text-on-surface-variant">Drag the divider to compare. Each viewport orbits independently — drag inside a side to rotate it.</p>
     </div>
   );
 }

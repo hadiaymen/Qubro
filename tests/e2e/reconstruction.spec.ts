@@ -51,7 +51,7 @@ async function runReconstruction(
   try {
     const nodePage = await ctx.newPage();
     await nodePage.goto(joinUrl);
-    await nodePage.getByRole('button', { name: /I consent — join as a compute node/ }).click();
+    await nodePage.getByRole('button', { name: /Participate in Computing/ }).click();
     await waitFor('node registered', async () => {
       const nodes = await getNodes(sessionId, joinToken);
       return nodes.length === 1 ? nodes : null;

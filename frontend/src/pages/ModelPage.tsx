@@ -35,11 +35,10 @@ function defaultTransform(type: TransformDescriptor['type']): TransformDescripto
 }
 
 /**
- * GLB Workspace (binding-03): 3D viewport panel + dashed upload panel on
- * the left, asset telemetry + processing operation on the right. The
- * design's dummy operations (AO bake, decimation, lightmap raytracing)
- * are replaced with the real vertex-transform operations; telemetry is
- * parsed from the actual file, or an honest "—".
+ * GLB Workspace in the export language: 3D viewport card + dashed
+ * upload card on the left, asset telemetry + processing operation on
+ * the right. Only the real vertex-transform operations are offered;
+ * telemetry is parsed from the actual file, or an honest "—".
  */
 export function ModelPage() {
   const navigate = useNavigate();
@@ -147,8 +146,8 @@ export function ModelPage() {
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'rounded-full px-gutter-md py-gutter-xs font-label text-label-sm uppercase transition-colors duration-state-change',
-        active ? 'bg-active-element text-on-active-element' : 'border-2 border-secondary-border bg-secondary-panel text-primary-text hover:bg-panel-highlight',
+        'rounded-sm px-3 py-1.5 font-label text-label-md transition-colors duration-state-change',
+        active ? 'bg-surface-container text-on-surface shadow-sm' : 'text-on-surface-variant hover:text-on-surface',
       )}
     >
       {label}
@@ -156,25 +155,33 @@ export function ModelPage() {
   );
 
   return (
-    <div className="flex flex-col gap-gutter-md">
-      <h1 className="sr-only">GLB Workspace</h1>
+    <div className="flex flex-col gap-gutter-lg">
+      <header className="flex flex-wrap items-end justify-between gap-gutter-md">
+        <div className="flex flex-col gap-gutter-xs">
+          <h1 className="font-display text-display-lg-mobile text-on-surface">GLB Workspace</h1>
+          <p className="font-body text-body-md text-on-surface-variant">
+            Upload a 3D GLB asset, inspect geometry, and configure distributed vertex transformation.
+          </p>
+        </div>
+        <MonoPill>{model ? `${model.name} · validated` : 'No model loaded'}</MonoPill>
+      </header>
       {error && (
         <Alert tone="danger">
           {error}
-          <span className="mt-gutter-xs block font-mono text-mono-sm text-secondary-text">Invalid files are rejected before upload — only binary .GLB is accepted.</span>
+          <span className="mt-gutter-xs block font-mono text-mono-sm text-on-surface-variant">Invalid files are rejected before upload — only binary .GLB is accepted.</span>
         </Alert>
       )}
 
-      <div className="grid flex-1 grid-cols-1 gap-gutter-md lg:grid-cols-12">
+      <div className="grid flex-1 grid-cols-1 gap-gutter-lg lg:grid-cols-12">
         {/* Left: viewport + upload */}
         <section className="flex flex-col gap-gutter-md lg:col-span-8">
-          <div className="flex min-h-[440px] flex-1 flex-col justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-lg">
+          <div className="flex min-h-[440px] flex-1 flex-col justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
             <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
               <div className="flex min-w-0 items-center gap-gutter-sm">
                 <SectionPill>3D Viewport</SectionPill>
-                <span className="truncate font-mono text-mono-md text-primary-text">{model?.name ?? 'No model loaded'}</span>
+                <span className="truncate font-mono text-mono-md text-on-surface">{model?.name ?? 'No model loaded'}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-gutter-xs">
+              <div className="flex flex-wrap items-center gap-gutter-xs rounded-lg border border-outline-variant bg-surface-container-low p-gutter-xs">
                 {viewToggle('Wireframe', wireframe, () => setWireframe(true))}
                 {viewToggle('Shaded', !wireframe, () => setWireframe(false))}
                 {viewToggle('Bounds', showBounds, () => setShowBounds((b) => !b))}
@@ -187,30 +194,30 @@ export function ModelPage() {
               </div>
             </div>
 
-            <div className="relative flex flex-1 items-center justify-center rounded-md border-2 border-secondary-border bg-main-bg p-gutter-lg">
+            <div className="relative flex flex-1 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
               {model ? (
                 <div className="w-full">
-                  <Suspense fallback={<div className="flex h-[440px] items-center justify-center font-body text-body-sm text-secondary-text">Loading 3D viewer…</div>}>
+                  <Suspense fallback={<div className="flex h-[440px] items-center justify-center font-body text-body-sm text-on-surface-variant">Loading 3D viewer…</div>}>
                     <ModelViewer url={model.objectUrl} transformedVertices={model.transformedVertices} showTransformed={showAfter} wireframe={wireframe} height={440} />
                   </Suspense>
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-gutter-md text-center">
                   <svg viewBox="0 0 100 80" className="h-24 w-32" aria-hidden="true">
-                    <polygon points="50,10 82,28 82,58 50,74 18,58 18,28" fill="none" stroke="#686868" strokeWidth="2" strokeDasharray="4 4" />
-                    <polyline points="18,28 50,44 82,28" fill="none" stroke="#686868" strokeWidth="1.5" />
-                    <line x1="50" y1="44" x2="50" y2="74" stroke="#686868" strokeWidth="1.5" />
+                    <polygon points="50,10 82,28 82,58 50,74 18,58 18,28" fill="none" stroke="#A1A1AA" strokeWidth="2" strokeDasharray="4 4" />
+                    <polyline points="18,28 50,44 82,28" fill="none" stroke="#A1A1AA" strokeWidth="1.5" />
+                    <line x1="50" y1="44" x2="50" y2="74" stroke="#A1A1AA" strokeWidth="1.5" />
                   </svg>
-                  <p className="font-body text-body-sm text-secondary-text">No model loaded — upload a .GLB file below.</p>
+                  <p className="font-body text-body-sm text-on-surface-variant">No model loaded — upload a .GLB file below.</p>
                 </div>
               )}
               {model && showBounds && (
-                <span className="absolute left-4 top-3 rounded-full border-2 border-secondary-border bg-primary-panel px-gutter-md py-gutter-xs font-mono text-mono-sm tabular-nums text-primary-text">
+                <span className="absolute left-4 top-3 rounded-full border border-outline-variant bg-surface-container px-2.5 py-1 font-mono text-mono-sm tabular-nums text-on-surface">
                   Bounds {model.stats.boundingBox.size.map((n) => n.toFixed(2)).join(' × ')}
                 </span>
               )}
               {model && (
-                <span className="absolute bottom-3 left-4 font-mono text-mono-sm uppercase text-secondary-text">Orbit: Drag · Zoom: Scroll</span>
+                <span className="absolute bottom-3 left-4 font-mono text-mono-sm uppercase text-on-surface-variant">Orbit: Drag · Zoom: Scroll</span>
               )}
             </div>
           </div>
@@ -231,8 +238,8 @@ export function ModelPage() {
               if (f) void handleFile(f);
             }}
             className={cn(
-              'flex cursor-pointer flex-wrap items-center justify-between gap-gutter-md rounded-lg border-4 border-dashed p-gutter-lg transition-colors duration-state-change',
-              dragging ? 'border-primary-border bg-secondary-panel' : 'border-primary-border bg-primary-panel hover:bg-secondary-panel',
+              'flex cursor-pointer flex-wrap items-center justify-between gap-gutter-md rounded-lg border border-dashed p-gutter-lg transition-colors duration-state-change',
+              dragging ? 'border-primary bg-surface-container-low' : 'border-outline-variant bg-surface-container hover:border-outline',
             )}
           >
             <input
@@ -249,12 +256,12 @@ export function ModelPage() {
               }}
             />
             <div className="flex items-center gap-gutter-md">
-              <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-primary-border bg-secondary-panel">
+              <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-surface-container-low text-on-surface-variant">
                 <Icon name={loading ? 'progress_activity' : 'upload_file'} className={cn('text-[22px]', loading && 'animate-spin')} />
               </span>
               <div>
-                <p className="font-title text-title-sm text-primary-text">{loading ? 'Parsing GLB…' : 'Drop .GLB asset here'}</p>
-                <p className="font-body text-body-sm text-secondary-text">Binary glTF 2.0 up to 50 MB · validated locally before distribution</p>
+                <p className="font-title text-title-sm text-on-surface">{loading ? 'Parsing GLB…' : 'Upload your 3D model'}</p>
+                <p className="font-body text-body-sm text-on-surface-variant">Drop a GLB file here or browse files. Binary glTF 2.0 up to 50 MB · validated locally.</p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-gutter-sm">
@@ -263,7 +270,7 @@ export function ModelPage() {
                 disabled={loading}
                 onClick={(e) => { e.stopPropagation(); fileRef.current?.click(); }}
               >
-                Browse File
+                Browse Files
               </Button>
               <Button
                 variant="outline"
@@ -273,19 +280,19 @@ export function ModelPage() {
                 Load demo triangle
               </Button>
             </div>
-            {loading && <p className="w-full font-body text-body-sm text-secondary-text" role="status">Parsing locally — large models can take a few seconds.</p>}
+            {loading && <p className="w-full font-body text-body-sm text-on-surface-variant" role="status">Parsing locally — large models can take a few seconds.</p>}
           </div>
         </section>
 
         {/* Right: telemetry + operation */}
-        <aside className="flex flex-col justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-lg lg:col-span-4">
+        <aside className="flex flex-col justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-4">
           <div className="flex flex-col gap-gutter-md">
             <SectionPill>Asset Telemetry</SectionPill>
-            <div className="flex flex-col gap-gutter-sm rounded-md border-2 border-secondary-border bg-secondary-panel p-gutter-md">
+            <div className="flex flex-col divide-y divide-outline-variant rounded-lg border border-outline-variant bg-surface-container-low px-3">
               {telemetry.map(([label, value]) => (
-                <div key={label} className="flex justify-between gap-gutter-sm">
-                  <span className="font-label text-label-sm text-secondary-text">{label}</span>
-                  <span className="font-mono text-mono-sm tabular-nums text-primary-text">{value}</span>
+                <div key={label} className="flex justify-between gap-gutter-sm py-2">
+                  <span className="font-label text-label-sm text-on-surface-variant">{label}</span>
+                  <span className="font-mono text-mono-sm tabular-nums text-on-surface">{value}</span>
                 </div>
               ))}
             </div>
@@ -297,7 +304,7 @@ export function ModelPage() {
             )}
 
             <div className="flex flex-col gap-gutter-sm">
-              <span className="font-label text-label-sm uppercase text-secondary-text">Processing Operation</span>
+              <span className="font-label text-label-sm uppercase text-on-surface-variant">Processing Operation</span>
               <div role="radiogroup" aria-label="Transform operation" className="flex flex-col gap-gutter-sm">
                 {OPERATIONS.map((op) => {
                   const selected = t.type === op.value;
@@ -309,24 +316,24 @@ export function ModelPage() {
                       aria-checked={selected}
                       onClick={() => setTransform(defaultTransform(op.value))}
                       className={cn(
-                        'flex items-center justify-between rounded-full border-2 px-gutter-md py-gutter-sm transition-colors duration-state-change',
+                        'flex items-center justify-between rounded-lg border px-3 py-2.5 transition-colors duration-state-change',
                         selected
-                          ? 'border-primary-border bg-active-element text-on-active-element'
-                          : 'border-secondary-border bg-secondary-panel text-primary-text hover:bg-panel-highlight',
+                          ? 'border-primary bg-surface-container-low text-on-surface'
+                          : 'border-outline-variant bg-surface-container text-on-surface hover:bg-surface-container-low',
                       )}
                     >
                       <span className="font-title text-title-sm">{op.label}</span>
                       {selected ? (
                         <Icon name="check_circle" className="text-[18px]" />
                       ) : (
-                        <span aria-hidden className="h-4 w-4 rounded-full border-2 border-secondary-border" />
+                        <span aria-hidden className="h-4 w-4 rounded-full border border-outline-variant" />
                       )}
                     </button>
                   );
                 })}
               </div>
 
-              <div className="rounded-md border-2 border-secondary-border bg-secondary-panel p-gutter-md">
+              <div className="rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
                 <Label>Operation</Label>
                 <Select value={t.type} onValueChange={(v) => setTransform(defaultTransform(v as TransformDescriptor['type']))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -373,13 +380,13 @@ export function ModelPage() {
 
           <div className="flex flex-col gap-gutter-sm">
             <Button size="lg" className="w-full" onClick={() => createSession.mutate()} disabled={!model || createSession.isPending}>
-              {createSession.isPending ? 'Creating…' : 'START PROCESSING'}
+              <Icon name="play_arrow" className="text-[18px]" /> {createSession.isPending ? 'Creating…' : 'Start Processing'}
             </Button>
-            {!model && <p className="text-center font-body text-body-sm text-secondary-text">Upload a GLB model to start processing.</p>}
+            {!model && <p className="text-center font-body text-body-sm text-on-surface-variant">Upload a GLB model to start processing.</p>}
             <Button variant="outline" className="w-full" onClick={runLocalBaseline} disabled={!model}>
               Run local baseline
             </Button>
-            <Link to="/dashboard" className="inline-flex items-center justify-center gap-gutter-xs font-label text-label-sm uppercase text-secondary-text transition-colors duration-state-change hover:text-primary-text">
+            <Link to="/dashboard" className="inline-flex items-center justify-center gap-gutter-xs font-label text-label-sm uppercase text-on-surface-variant transition-colors duration-state-change hover:text-on-surface">
               <Icon name="arrow_back" className="text-[14px]" /> Back to dashboard
             </Link>
           </div>
@@ -387,8 +394,8 @@ export function ModelPage() {
       </div>
 
       {/* Validation + scene graph, same panel language */}
-      <div className="grid grid-cols-1 gap-gutter-md lg:grid-cols-2">
-        <section aria-label="Validation checklist" className="rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-lg">
+      <div className="grid grid-cols-1 gap-gutter-lg lg:grid-cols-2">
+        <section aria-label="Validation checklist" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
           <div className="flex items-center justify-between gap-gutter-sm">
             <SectionPill>Validation</SectionPill>
             <MonoPill>{model ? 'GLB Parsed' : 'Awaiting File'}</MonoPill>
@@ -398,10 +405,10 @@ export function ModelPage() {
               <li key={label} className="flex items-center gap-gutter-sm">
                 <Icon
                   name={state === 'pass' ? 'check_circle' : state === 'fail' ? 'cancel' : 'radio_button_unchecked'}
-                  className={cn('text-[18px]', state === 'pending' && 'text-muted-text')}
+                  className={cn('text-[18px]', state === 'pending' && 'text-outline')}
                 />
-                <span className={state === 'pending' ? 'text-secondary-text' : undefined}>{label}</span>
-                <span className="ml-auto font-mono text-mono-sm uppercase text-secondary-text">
+                <span className={state === 'pending' ? 'text-on-surface-variant' : undefined}>{label}</span>
+                <span className="ml-auto font-mono text-mono-sm uppercase text-on-surface-variant">
                   {state === 'pass' ? 'Pass' : state === 'fail' ? 'Fail' : 'Pending'}
                 </span>
               </li>
@@ -409,9 +416,9 @@ export function ModelPage() {
           </ul>
         </section>
 
-        <section aria-label="Scene graph" className="rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-lg">
+        <section aria-label="Scene graph" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
           <SectionPill>Scene Graph{model ? ` · ${model.stats.hierarchy.length} Nodes` : ''}</SectionPill>
-          <div className="mt-gutter-md max-h-40 overflow-auto rounded-md border-2 border-secondary-border bg-secondary-panel p-gutter-md font-mono text-mono-sm leading-relaxed text-secondary-text">
+          <div className="mt-gutter-md max-h-40 overflow-auto rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md font-mono text-mono-sm leading-relaxed text-on-surface-variant">
             {model
               ? model.stats.hierarchy.length
                 ? model.stats.hierarchy.map((h, i) => <div key={i}>{h}</div>)

@@ -13,16 +13,13 @@ import { cn, formatNumber } from '../lib/utils';
 const MODES: Array<{ value: ResourceMode; label: string; desc: string }> = [
   { value: 'low', label: 'Low', desc: 'Gentlest on phones and battery.' },
   { value: 'balanced', label: 'Balanced', desc: 'The default for most sessions.' },
-  { value: 'high', label: 'High', desc: 'Fastest, heaviest on devices.' },
+  { value: 'high', label: 'Performance', desc: 'Fastest, heaviest on devices.' },
 ];
 
 /**
- * Settings (binding-08): header panel, Compute Engine + Network & Session
- * panels. The design's dummy toggles (WebGPU acceleration, adaptive chunk
- * sizing, auto-accept mesh peers, mesh-key reset, operator identity,
- * version tag) are replaced with controls that actually apply: resource
+ * Settings in the export language: header, Compute Engine + Network &
+ * Session cards. Only controls that actually apply are shown: resource
  * mode with real scheduler limits, show-completed-tasks, session revoke.
- * Remaining real constraints are listed below in the same panel language.
  */
 export function SettingsPage() {
   const resourceMode = useQubro((s) => s.resourceMode);
@@ -54,27 +51,27 @@ export function SettingsPage() {
   const factRows = (rows: Array<[string, string]>) => (
     <div className="flex flex-col gap-gutter-sm">
       {rows.map(([k, v]) => (
-        <div key={k} className="flex flex-wrap items-center justify-between gap-gutter-sm rounded-md border-2 border-secondary-border bg-secondary-panel p-gutter-md">
-          <span className="font-label text-label-sm uppercase text-secondary-text">{k}</span>
-          <span className="font-mono text-mono-sm text-primary-text">{v}</span>
+        <div key={k} className="flex flex-wrap items-center justify-between gap-gutter-sm rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2.5">
+          <span className="font-label text-label-sm uppercase text-on-surface-variant">{k}</span>
+          <span className="font-mono text-mono-sm text-on-surface">{v}</span>
         </div>
       ))}
     </div>
   );
 
   return (
-    <div className="flex flex-col gap-gutter-md">
+    <div className="flex flex-col gap-gutter-lg">
       {error && <Alert tone="danger">{error}</Alert>}
 
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl">
+      <header className="flex flex-wrap items-end justify-between gap-gutter-md">
         <div className="flex items-center gap-gutter-md">
-          <div className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-primary-border bg-active-element text-on-active-element">
-            <Icon name="settings" className="text-[28px]" />
+          <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-low text-on-surface">
+            <Icon name="settings" className="text-[22px]" />
           </div>
           <div>
-            <h1 className="font-headline text-headline-lg text-primary-text">System Settings</h1>
-            <p className="font-mono text-mono-sm text-secondary-text">
+            <h1 className="font-display text-display-lg-mobile text-on-surface">System Settings</h1>
+            <p className="font-mono text-mono-sm text-on-surface-variant">
               {session ? `Session: ${session.code}` : 'No active session'} · Connection: {socketStatus}
             </p>
           </div>
@@ -82,14 +79,14 @@ export function SettingsPage() {
         <MonoPill>{resourceMode} mode</MonoPill>
       </header>
 
-      <section className="grid flex-1 grid-cols-1 gap-gutter-md lg:grid-cols-2">
+      <section className="grid flex-1 grid-cols-1 gap-gutter-lg lg:grid-cols-2">
         {/* Compute engine */}
-        <div className="flex flex-col gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl">
+        <div className="flex flex-col gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
           <SectionPill>Compute Engine</SectionPill>
 
           <div>
-            <p className="font-title text-title-sm text-primary-text">Resource mode</p>
-            <p className="font-body text-body-sm text-secondary-text">
+            <p className="font-title text-title-sm text-on-surface">Resource mode</p>
+            <p className="font-body text-body-sm text-on-surface-variant">
               Concurrency and vertex budget enforced per connected browser node. Applies to new sessions; a live session keeps the mode it was created with.
             </p>
             <div className="mt-gutter-md grid gap-gutter-sm sm:grid-cols-3" role="radiogroup" aria-label="Resource mode">
@@ -104,20 +101,20 @@ export function SettingsPage() {
                     aria-checked={selected}
                     onClick={() => setResourceMode(m.value)}
                     className={cn(
-                      'rounded-md border-2 p-gutter-md text-left transition-colors duration-state-change',
+                      'rounded-lg border p-gutter-md text-left transition-colors duration-state-change',
                       selected
-                        ? 'border-primary-border bg-active-element text-on-active-element'
-                        : 'border-secondary-border bg-secondary-panel text-primary-text hover:bg-panel-highlight',
+                        ? 'border-primary bg-surface-container-low text-on-surface'
+                        : 'border-outline-variant bg-surface-container text-on-surface hover:bg-surface-container-low',
                     )}
                   >
                     <span className="flex items-center justify-between">
                       <span className="font-title text-title-sm">{m.label}</span>
                       {selected && <Icon name="check_circle" className="text-[18px]" />}
                     </span>
-                    <span className={cn('mt-gutter-sm block font-mono text-mono-sm tabular-nums', !selected && 'text-secondary-text')}>
+                    <span className={cn('mt-gutter-sm block font-mono text-mono-sm tabular-nums', !selected && 'text-on-surface-variant')}>
                       {l.maxConcurrentTasksPerNode} task{l.maxConcurrentTasksPerNode === 1 ? '' : 's'} per node · {formatNumber(l.maxVerticesInFlightPerNode)} vertices in flight
                     </span>
-                    <span className={cn('mt-gutter-xs block font-body text-body-sm', selected ? 'opacity-80' : 'text-secondary-text')}>{m.desc}</span>
+                    <span className={cn('mt-gutter-xs block font-body text-body-sm', selected ? 'opacity-80' : 'text-on-surface-variant')}>{m.desc}</span>
                   </button>
                 );
               })}
@@ -128,7 +125,7 @@ export function SettingsPage() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {MODES.map((m) => (
-                    <SelectItem key={m.value} value={m.value}>{m.label === 'High' ? 'High performance' : m.label}</SelectItem>
+                    <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -143,8 +140,8 @@ export function SettingsPage() {
 
           <div className="flex items-center justify-between gap-gutter-lg">
             <div>
-              <p className="font-title text-title-sm text-primary-text">Show completed tasks</p>
-              <p className="font-body text-body-sm text-secondary-text">Include completed tasks in the session task table.</p>
+              <p className="font-title text-title-sm text-on-surface">Show completed tasks</p>
+              <p className="font-body text-body-sm text-on-surface-variant">Include completed tasks in the session task table.</p>
             </div>
             <Switch
               checked={settings.showCompletedTasks}
@@ -152,14 +149,14 @@ export function SettingsPage() {
               aria-label="Show completed tasks"
             />
           </div>
-          <p className="font-body text-body-sm text-secondary-text">
+          <p className="font-body text-body-sm text-on-surface-variant">
             Failed tasks requeue automatically (max 3 retries) — enforced by the backend scheduler, so there is no toggle for it here.
           </p>
         </div>
 
         {/* Network & session */}
-        <div className="flex flex-col justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl">
-          <div className="flex flex-col gap-gutter-md">
+        <div className="flex flex-col justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
+          <div className="flex flex-col gap-gutter-lg">
             <SectionPill>Network &amp; Session</SectionPill>
             {factRows([
               ['Heartbeat interval', '15s'],
@@ -168,7 +165,7 @@ export function SettingsPage() {
               ['Current session', session ? `${session.code} · expires ${new Date(session.expiresAt).toLocaleString()}` : 'None in this browser'],
               ['Duplicate registration', 'One per device fingerprint + token'],
             ])}
-            <p className="flex items-start gap-gutter-sm font-body text-body-sm text-secondary-text">
+            <p className="flex items-start gap-gutter-sm font-body text-body-sm text-on-surface-variant">
               <Icon name="shield" className="mt-0.5 shrink-0 text-[16px]" />
               <span>
                 Join tokens are random, single-session, revocable and hashed before storage. Nodes run only the whitelisted{' '}
@@ -179,10 +176,10 @@ export function SettingsPage() {
           </div>
 
           <div className="flex flex-col gap-gutter-sm">
-            <div className="flex items-center justify-between gap-gutter-md rounded-md border-2 border-inactive-element bg-secondary-panel p-gutter-md">
+            <div className="flex items-center justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
               <div>
-                <p className="font-title text-title-sm text-primary-text">Revoke Current Session</p>
-                <p className="font-body text-body-sm text-secondary-text">
+                <p className="font-title text-title-sm text-on-surface">Revoke Current Session</p>
+                <p className="font-body text-body-sm text-on-surface-variant">
                   {session ? `Disconnects all browser nodes in ${session.code} immediately` : 'No active session in this browser to revoke'}
                 </p>
               </div>
@@ -190,10 +187,10 @@ export function SettingsPage() {
                 Revoke
               </Button>
             </div>
-            <div className="flex items-center justify-between gap-gutter-md rounded-md border-2 border-inactive-element bg-secondary-panel p-gutter-md">
+            <div className="flex items-center justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
               <div>
-                <p className="font-title text-title-sm text-primary-text">Clear Activity History</p>
-                <p className="font-body text-body-sm text-secondary-text">
+                <p className="font-title text-title-sm text-on-surface">Clear Activity History</p>
+                <p className="font-body text-body-sm text-on-surface-variant">
                   Purges the {activity.length} event{activity.length === 1 ? '' : 's'} in this browser&apos;s activity log. Server state is untouched.
                 </p>
               </div>
@@ -206,7 +203,7 @@ export function SettingsPage() {
       </section>
 
       {/* Upload constraints, same panel language */}
-      <section aria-label="Upload constraints" className="rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl">
+      <section aria-label="Upload constraints" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
         <SectionPill>Uploads</SectionPill>
         <div className="mt-gutter-md">
           {factRows([
@@ -217,7 +214,7 @@ export function SettingsPage() {
           ])}
         </div>
         <Separator className="my-gutter-lg" />
-        <p className="font-body text-body-sm text-secondary-text">
+        <p className="font-body text-body-sm text-on-surface-variant">
           Changes apply immediately in this browser. There is no server-side settings endpoint, so nothing here pretends to save remotely.
         </p>
       </section>

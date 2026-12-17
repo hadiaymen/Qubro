@@ -1,9 +1,11 @@
 import { cn } from '../../lib/utils';
 
 /**
- * Material Symbols Outlined glyph — the binding design's icon font.
- * `name` is the exact glyph name used in the Stitch screens
- * (dashboard, memory, devices, view_in_ar, qr_code_2, analytics, …).
+ * Material Symbols Outlined glyph — the export design's icon font.
+ * `name` is the exact glyph name used in the Stitch export screens
+ * (dashboard, memory, devices, view_in_ar, qr_code_2, bolt, …).
+ * The embedded subset in styles/index.css carries every glyph used
+ * in src; regenerate it if a new glyph is added.
  */
 export function Icon({ name, className }: { name: string; className?: string }) {
   return (
@@ -14,18 +16,34 @@ export function Icon({ name, className }: { name: string; className?: string }) 
 }
 
 /**
- * QUBRO logo mark, recreated as SVG in the binding monochrome language
- * (the Stitch files embed the logo as a large base64 asset, which we do
- * not ship). Isometric cube matching the dashboard/workspace artwork.
+ * QUBRO logo mark, recreated as clean inline SVG from the export's
+ * embedded PNG (1278x1230, ~442 KB base64 — not shipped): a bold
+ * charcoal "Q" ring open at the lower right, with a rounded
+ * triangular tail. Inherits `currentColor`.
  */
 export function QubroMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 100 80" className={className} role="img" aria-label="QUBRO logo">
-      <polygon points="50,8 84,27 84,57 50,74 16,57 16,27" fill="none" stroke="#F0F0F0" strokeWidth="5" />
-      <polyline points="16,27 50,44 84,27" fill="none" stroke="#D5D5D5" strokeWidth="4" />
-      <line x1="50" y1="44" x2="50" y2="74" stroke="#D5D5D5" strokeWidth="4" />
-      <circle cx="50" cy="44" r="5" fill="#EEEEEE" />
+    <svg viewBox="0 0 100 100" className={className} role="img" aria-label="QUBRO logo">
+      <path d="M 70.5 66.6 A 32 32 0 1 0 32.5 75" fill="none" stroke="currentColor" strokeWidth="15" />
+      <path
+        d="M 57.5 55.5 Q 62 52.5 68 55.5 L 89 67 Q 95.5 70.5 91.5 76.5 L 72 93.5 Q 66.5 98 62.5 91.5 L 53 65 Q 51 58.5 57.5 55.5 Z"
+        fill="currentColor"
+      />
     </svg>
+  );
+}
+
+/** Logo tile per the export: surface-container-low, outline-variant border, rounded. */
+export function LogoTile({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        'flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded border border-outline-variant bg-surface-container-low p-1 text-primary',
+        className,
+      )}
+    >
+      <QubroMark className="h-full w-full" />
+    </span>
   );
 }
 

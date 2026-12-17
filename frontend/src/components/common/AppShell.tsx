@@ -2,138 +2,113 @@ import type { ReactNode } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { useQubro } from '../../store/qubro';
 import { cn } from '../../lib/utils';
-import { Icon, QubroMark } from './Icon';
+import { Icon, LogoTile } from './Icon';
 
 export function SocketStatusPill() {
   const status = useQubro((s) => s.socketStatus);
   if (status === 'connected')
     return (
-      <span className="inline-flex items-center gap-gutter-sm rounded-full bg-active-element px-gutter-md py-gutter-xs font-mono text-mono-sm uppercase text-on-active-element">
-        <span aria-hidden className="h-2 w-2 rounded-full bg-main-bg compute-pulse" /> Live
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-container-low px-2.5 py-1 font-label text-label-sm text-on-surface">
+        <span aria-hidden className="h-2 w-2 rounded-full bg-status-connected compute-pulse" /> Live
       </span>
     );
   if (status === 'connecting' || status === 'reconnecting')
     return (
-      <span className="inline-flex items-center gap-gutter-sm rounded-full border-2 border-dashed border-secondary-border bg-secondary-panel px-gutter-md py-gutter-xs font-mono text-mono-sm uppercase text-primary-text">
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-outline-variant bg-surface-container px-2.5 py-1 font-label text-label-sm text-on-surface-variant">
         <Icon name="progress_activity" className="animate-spin text-[14px]" /> Connecting…
       </span>
     );
   return (
-    <span className="inline-flex items-center gap-gutter-sm rounded-full bg-inactive-element px-gutter-md py-gutter-xs font-mono text-mono-sm uppercase text-on-inactive-element">
-      <Icon name="wifi_off" className="text-[14px]" /> Offline
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-container-low px-2.5 py-1 font-label text-label-sm text-on-surface-variant">
+      <span aria-hidden className="h-2 w-2 rounded-full bg-status-idle" /> Offline
     </span>
   );
 }
 
-interface NavItem {
-  key: string;
-  title: string;
-  icon: string;
-  to: string;
-  active: boolean;
-}
-
 /**
- * Binding shell (screens 01/03–08): page padding, 1240px outer frame
- * (4px primary border, 24px radius), inner frame (2px secondary border,
- * 20px radius), 72px icon sidebar. Landing (02) uses the same frames
- * with wider inner padding and no sidebar. Sidebar glyphs and order are
- * the binding screens': dashboard, memory, devices, view_in_ar,
- * qr_code_2, analytics, then settings. Session views are reached via
- * ?tab= so each glyph lands on its binding screen.
+ * Export shell (design/ZIP-EXPORT-DESIGN.md): sticky top nav on surface,
+ * logo tile + QUBRO, real route links, real session/socket status and a
+ * settings icon. The export's dummy "Documentation" link and "AC" avatar
+ * are removed — every element here navigates or reports live state.
+ * Main column: max-w-7xl, px-16/24, py-24, gap-24 (export dashboard).
  */
 export function AppShell() {
   const loc = useLocation();
   const session = useQubro((s) => s.session);
-  const socketStatus = useQubro((s) => s.socketStatus);
-  const isLanding = loc.pathname === '/';
-  const tab = new URLSearchParams(loc.search).get('tab');
-  const sessionPath = session ? `/dashboard/session/${session.id}` : '/dashboard';
+  const nodes = useQubro((s) => s.nodes);
+  const online = nodes.filter((n) => n.status !== 'offline').length;
   const onSession = loc.pathname.startsWith('/dashboard/session/');
 
-  const nav: NavItem[] = [
-    { key: 'dashboard', title: 'Dashboard', icon: 'dashboard', to: '/dashboard', active: loc.pathname === '/dashboard' },
-    { key: 'live', title: 'Compute Monitor', icon: 'memory', to: `${sessionPath}?tab=live`, active: onSession && tab === 'live' },
-    { key: 'nodes', title: 'Connected Nodes', icon: 'devices', to: `${sessionPath}?tab=nodes`, active: onSession && tab === 'nodes' },
-    { key: 'model', title: 'GLB Models', icon: 'view_in_ar', to: '/dashboard/model', active: loc.pathname === '/dashboard/model' },
-    { key: 'pairing', title: 'Sessions & Pairing', icon: 'qr_code_2', to: `${sessionPath}?tab=pairing`, active: onSession && (tab === 'pairing' || tab === null) },
-    { key: 'results', title: 'Results', icon: 'analytics', to: `${sessionPath}?tab=results`, active: onSession && tab === 'results' },
-  ];
-  const settingsActive = loc.pathname === '/settings';
-
-  const navButton = (item: NavItem) => (
+  const navLink = (to: string, label: string, active: boolean) => (
     <Link
-      key={item.key}
-      to={item.to}
-      title={item.title}
-      aria-label={item.title}
-      aria-current={item.active ? 'page' : undefined}
+      key={to + label}
+      to={to}
+      aria-current={active ? 'page' : undefined}
       className={cn(
-        'flex h-11 w-11 items-center justify-center rounded-[12px] border-2 transition-colors duration-state-change',
-        item.active
-          ? 'border-primary-border bg-active-element text-on-active-element'
-          : 'border-secondary-border bg-secondary-panel text-on-secondary-panel hover:bg-panel-highlight',
+        'rounded px-2 py-1 font-label text-label-lg transition-colors duration-state-change',
+        active ? 'text-on-surface' : 'text-on-surface-variant hover:text-on-surface',
       )}
     >
-      <Icon name={item.icon} className="text-[20px]" />
+      {label}
     </Link>
   );
 
   return (
-    <div className="flex min-h-screen items-stretch justify-center bg-main-bg p-gutter-md font-body text-primary-text sm:p-gutter-lg">
-      <div className="flex w-full max-w-[1240px] rounded-xl border-4 border-primary-border bg-main-bg p-gutter-xs lg:min-h-[780px]">
-        <div
-          className={cn(
-            'flex w-full flex-col gap-gutter-md rounded-lg border-2 border-secondary-border bg-main-bg',
-            isLanding ? 'justify-between gap-gutter-xl p-gutter-md sm:p-gutter-xl' : 'p-gutter-md lg:flex-row',
-          )}
-        >
-          {!isLanding && (
-            <aside
-              aria-label="Primary Navigation"
-              className="flex w-full shrink-0 flex-wrap items-center justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel px-gutter-sm py-gutter-md lg:w-[72px] lg:flex-col lg:flex-nowrap"
+    <div className="min-h-screen bg-surface font-body text-on-surface">
+      <header className="sticky top-0 z-40 border-b border-outline-variant bg-surface">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-gutter-md px-gutter-md lg:px-gutter-lg">
+          <div className="flex items-center gap-gutter-md">
+            <Link to="/" aria-label="QUBRO home" className="flex items-center gap-gutter-sm">
+              <LogoTile />
+              <span className="font-title text-title-sm tracking-wide text-on-surface">QUBRO</span>
+            </Link>
+            <nav className="hidden items-center gap-gutter-xs sm:flex" aria-label="Primary">
+              {navLink('/dashboard', 'Dashboard', loc.pathname === '/dashboard')}
+              {navLink('/dashboard/model', 'GLB Workspace', loc.pathname === '/dashboard/model')}
+              {session &&
+                navLink(`/dashboard/session/${session.id}?tab=pairing`, 'Session', onSession)}
+            </nav>
+          </div>
+          <div className="flex items-center gap-gutter-sm">
+            <span className="hidden items-center gap-1.5 font-label text-label-sm text-on-surface-variant md:inline-flex">
+              <span
+                aria-hidden
+                className={cn('h-2 w-2 rounded-full', session ? 'bg-status-connected' : 'bg-status-idle')}
+              />
+              {session
+                ? `Session ${session.code} · ${online} device${online === 1 ? '' : 's'}`
+                : 'No Active Session'}
+            </span>
+            <SocketStatusPill />
+            <Link
+              to="/settings"
+              title="Settings"
+              aria-label="Settings"
+              aria-current={loc.pathname === '/settings' ? 'page' : undefined}
+              className={cn(
+                'flex h-9 w-9 items-center justify-center rounded transition-colors duration-state-change hover:bg-surface-container-low',
+                loc.pathname === '/settings' ? 'text-on-surface' : 'text-on-surface-variant hover:text-on-surface',
+              )}
             >
-              <div className="flex items-center gap-gutter-md lg:flex-col">
-                <Link
-                  to="/"
-                  title="QUBRO Home"
-                  aria-label="QUBRO home"
-                  className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-primary-border bg-secondary-panel p-1.5 transition-colors duration-state-change hover:bg-panel-highlight"
-                >
-                  <QubroMark className="h-full w-full" />
-                </Link>
-                <div aria-hidden className="hidden h-0.5 w-7 bg-secondary-border lg:block" />
-                <nav className="flex items-center gap-gutter-sm lg:flex-col" aria-label="Primary">
-                  {nav.map(navButton)}
-                </nav>
-              </div>
-              <div className="flex items-center gap-gutter-sm lg:flex-col">
-                <div aria-hidden className="mb-gutter-xs hidden h-0.5 w-7 bg-secondary-border lg:block" />
-                {navButton({ key: 'settings', title: 'Settings', icon: 'settings', to: '/settings', active: settingsActive })}
-                {/* Real socket state in the design's avatar slot (no dummy operator). */}
-                <div
-                  title={socketStatus === 'connected' ? 'Live connection to backend' : `Backend connection: ${socketStatus}`}
-                  aria-label={`Backend connection: ${socketStatus}`}
-                  className={cn(
-                    'flex h-11 w-11 items-center justify-center rounded-full border-2 border-primary-border',
-                    socketStatus === 'connected' ? 'bg-active-element text-on-active-element' : 'bg-inactive-element text-on-inactive-element',
-                  )}
-                >
-                  <Icon name={socketStatus === 'connected' ? 'sensors' : 'sensors_off'} className="text-[20px]" />
-                </div>
-              </div>
-            </aside>
-          )}
-          <main className={cn('min-w-0 flex-1', isLanding && 'flex flex-col justify-between gap-gutter-xl')}>
-            <Outlet />
-          </main>
+              <Icon name="settings" className="text-[20px]" />
+            </Link>
+          </div>
         </div>
-      </div>
+        {/* Mobile nav row (export top nav collapses; links stay reachable) */}
+        <nav className="flex items-center gap-gutter-xs px-gutter-md pb-2 sm:hidden" aria-label="Primary mobile">
+          {navLink('/dashboard', 'Dashboard', loc.pathname === '/dashboard')}
+          {navLink('/dashboard/model', 'GLB Workspace', loc.pathname === '/dashboard/model')}
+          {session && navLink(`/dashboard/session/${session.id}?tab=pairing`, 'Session', onSession)}
+        </nav>
+      </header>
+      <main className="mx-auto flex w-full max-w-7xl flex-col gap-gutter-lg px-gutter-md py-gutter-lg lg:px-gutter-lg">
+        <Outlet />
+      </main>
     </div>
   );
 }
 
-/** Honest empty state in the binding language: dashed secondary panel, glyph, one action. */
+/** Honest empty state in the export language: dashed outline-variant card, glyph, one action. */
 export function EmptyState({
   title,
   body,
@@ -146,13 +121,13 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="rounded-lg border-2 border-dashed border-secondary-border bg-secondary-panel px-gutter-xl py-gutter-xl text-center">
-      <span className="mx-auto mb-gutter-md flex h-11 w-11 items-center justify-center rounded-full border-2 border-primary-border bg-primary-panel">
+    <div className="rounded-lg border border-dashed border-outline-variant bg-surface-container px-gutter-lg py-gutter-lg text-center">
+      <span className="mx-auto mb-gutter-md flex h-11 w-11 items-center justify-center rounded-full bg-surface-container-low text-on-surface-variant">
         <Icon name={icon} className="text-[22px]" />
       </span>
-      <p className="font-title text-title-md text-primary-text">{title}</p>
-      <p className="mx-auto mt-gutter-xs max-w-md font-body text-body-sm text-secondary-text">{body}</p>
-      {action && <div className="mt-gutter-lg flex flex-wrap justify-center gap-gutter-sm">{action}</div>}
+      <p className="font-title text-title-sm text-on-surface">{title}</p>
+      <p className="mx-auto mt-gutter-xs max-w-md font-body text-body-sm text-on-surface-variant">{body}</p>
+      {action && <div className="mt-gutter-md flex flex-wrap justify-center gap-gutter-sm">{action}</div>}
     </div>
   );
 }
@@ -168,43 +143,41 @@ export function StatCard({
   value: string;
   sub?: string;
   icon?: string;
-  /** Binding live screen: the last stat panel is active-element filled. */
+  /** Kept for call-site compatibility; export metric cards are uniform white. */
   active?: boolean;
   tone?: string;
 }) {
+  void active;
   return (
-    <div
-      className={cn(
-        'flex flex-col gap-gutter-xs rounded-lg border-4 p-gutter-lg',
-        active ? 'border-primary-border bg-active-element text-on-active-element' : 'border-primary-border bg-primary-panel',
-      )}
-    >
+    <div className="flex flex-col justify-between gap-gutter-sm rounded-lg border border-outline-variant bg-surface-container p-gutter-md">
       <div className="flex items-center justify-between gap-gutter-sm">
-        <span className={cn('font-label text-label-sm uppercase', !active && 'text-secondary-text')}>{label}</span>
-        {icon && <Icon name={icon} className="text-[18px]" />}
+        <span className="font-label text-label-sm text-on-surface-variant">{label}</span>
+        {icon && <Icon name={icon} className="text-[18px] text-on-surface-variant" />}
       </div>
-      <span className="font-headline text-headline-lg tabular-nums">{value}</span>
-      {sub && <span className={cn('font-body text-body-sm', !active && 'text-secondary-text')}>{sub}</span>}
+      <span className="font-headline text-headline-lg tabular-nums text-on-surface">{value}</span>
+      {sub && <span className="font-body text-body-sm text-on-surface-variant">{sub}</span>}
     </div>
   );
 }
 
-/** Active-element section pill used across the binding screens. */
+/** Section heading in the export language (headline-md + optional description). */
 export function SectionPill({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <span className={cn('inline-flex w-fit items-center gap-gutter-sm rounded-full bg-active-element px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-on-active-element', className)}>
+    <span className={cn('inline-flex w-fit items-center gap-gutter-sm font-headline text-headline-md text-on-surface', className)}>
       {children}
     </span>
   );
 }
 
-/** Mono status pill (secondary panel) used across the binding screens. */
+/** Mono status pill (surface-container-low) used across the export screens. */
 export function MonoPill({ children, active = false, className }: { children: ReactNode; active?: boolean; className?: string }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-gutter-sm rounded-full px-gutter-md py-gutter-xs font-mono text-mono-sm uppercase tabular-nums',
-        active ? 'bg-active-element text-on-active-element' : 'border-2 border-secondary-border bg-secondary-panel text-primary-text',
+        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-mono-sm tabular-nums',
+        active
+          ? 'bg-primary text-on-primary'
+          : 'border border-outline-variant bg-surface-container-low text-on-surface-variant',
         className,
       )}
     >

@@ -8,7 +8,7 @@ import { EmptyState } from '../common/AppShell';
 import { formatNumber } from '../../lib/utils';
 
 /**
- * Charts in the binding monochrome palette. Every series is derived from
+ * Charts in the export zinc palette. Every series is derived from
  * real task state only — no tasks, no chart, just the honest empty state.
  * Throughput = vertices/sec from completed tasks.
  */
@@ -56,15 +56,15 @@ export function overallThroughput(tasks: TaskInfo[]): number {
 
 export interface WorkloadSlice { name: string; value: number; color: string }
 
-/** Workload distribution: vertices by task status, binding monochrome shades. */
+/** Workload distribution: vertices by task status, export zinc shades. */
 export function workloadDistribution(tasks: TaskInfo[]): WorkloadSlice[] {
   const defs: Array<{ status: TaskInfo['status']; name: string; color: string }> = [
-    { status: 'completed', name: 'Completed', color: '#EEEEEE' },
-    { status: 'processing', name: 'Processing', color: '#B8B8B8' },
-    { status: 'assigned', name: 'Assigned', color: '#858585' },
-    { status: 'pending', name: 'Pending', color: '#686868' },
-    { status: 'requeued', name: 'Requeued', color: '#D5D5D5' },
-    { status: 'failed', name: 'Failed', color: '#454545' },
+    { status: 'completed', name: 'Completed', color: '#18181B' },
+    { status: 'processing', name: 'Processing', color: '#3F3F46' },
+    { status: 'assigned', name: 'Assigned', color: '#71717A' },
+    { status: 'pending', name: 'Pending', color: '#A1A1AA' },
+    { status: 'requeued', name: 'Requeued', color: '#D4D4D8' },
+    { status: 'failed', name: 'Failed', color: '#27272A' },
   ];
   return defs
     .map((d) => ({
@@ -92,12 +92,12 @@ export function workloadByNode(tasks: TaskInfo[], nodes: NodeInfo[]): Array<{ no
 }
 
 const tooltipStyle = {
-  background: '#303030',
-  border: '2px solid #D5D5D5',
-  borderRadius: 12,
-  color: '#F5F5F5',
+  background: '#FFFFFF',
+  border: '1px solid #E4E4E7',
+  borderRadius: 8,
+  color: '#18181B',
   fontSize: 11,
-  fontFamily: '"Source Code Pro", monospace',
+  fontFamily: '"Spline Sans Mono", monospace',
 } as const;
 
 export function ThroughputChart({ tasks, bare = false }: { tasks: TaskInfo[]; bare?: boolean }) {
@@ -116,16 +116,16 @@ export function ThroughputChart({ tasks, bare = false }: { tasks: TaskInfo[]; ba
           <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
             <defs>
               <linearGradient id="qubro-throughput" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#EEEEEE" stopOpacity={0.35} />
-                <stop offset="100%" stopColor="#EEEEEE" stopOpacity={0.02} />
+                <stop offset="0%" stopColor="#18181B" stopOpacity={0.18} />
+                <stop offset="100%" stopColor="#18181B" stopOpacity={0.02} />
               </linearGradient>
             </defs>
-            <CartesianGrid stroke="#454545" vertical={false} />
-            <XAxis dataKey="t" tick={{ fill: '#B8B8B8', fontSize: 11, fontFamily: '"Source Code Pro", monospace' }} axisLine={false} tickLine={false} />
-            <YAxis tick={{ fill: '#B8B8B8', fontSize: 11, fontFamily: '"Source Code Pro", monospace' }} axisLine={false} tickLine={false} width={56} tickFormatter={(v: number) => formatNumber(v)} />
+            <CartesianGrid stroke="#E4E4E7" vertical={false} />
+            <XAxis dataKey="t" tick={{ fill: '#52525B', fontSize: 11, fontFamily: '"Spline Sans Mono", monospace' }} axisLine={false} tickLine={false} />
+            <YAxis tick={{ fill: '#52525B', fontSize: 11, fontFamily: '"Spline Sans Mono", monospace' }} axisLine={false} tickLine={false} width={56} tickFormatter={(v: number) => formatNumber(v)} />
             <Tooltip contentStyle={tooltipStyle} formatter={(value, name) => [formatNumber(Number(value ?? 0)), name === 'verticesPerSec' ? 'vertices/sec' : 'cumulative vertices']} />
-            <Area type="monotone" dataKey="verticesPerSec" stroke="#EEEEEE" strokeWidth={2.5} fill="url(#qubro-throughput)" />
-            <Area type="monotone" dataKey="cumulative" stroke="#858585" strokeWidth={1.5} strokeDasharray="4 4" fill="none" />
+            <Area type="monotone" dataKey="verticesPerSec" stroke="#18181B" strokeWidth={2} fill="url(#qubro-throughput)" />
+            <Area type="monotone" dataKey="cumulative" stroke="#A1A1AA" strokeWidth={1.5} strokeDasharray="4 4" fill="none" />
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -138,7 +138,7 @@ export function ThroughputChart({ tasks, bare = false }: { tasks: TaskInfo[]; ba
         <CardTitle>Throughput — vertices per second</CardTitle>
         <CardDescription>
           {data.length > 0
-            ? <>Peak <span className="font-mono text-primary-text">{formatNumber(peak)}</span> vertices/sec · 5s buckets from completed tasks</>
+            ? <>Peak <span className="font-mono text-on-surface">{formatNumber(peak)}</span> vertices/sec · 5s buckets from completed tasks</>
             : 'Computed from completed tasks as results return.'}
         </CardDescription>
       </CardHeader>
@@ -162,7 +162,7 @@ export function WorkloadChart({ tasks, bare = false }: { tasks: TaskInfo[]; bare
         <div className="relative h-48 w-48 shrink-0" role="img" aria-label={`Workload donut, ${formatNumber(total)} vertices total`}>
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
-              <Pie data={data} dataKey="value" nameKey="name" innerRadius={58} outerRadius={84} paddingAngle={2} stroke="#252525" strokeWidth={2}>
+              <Pie data={data} dataKey="value" nameKey="name" innerRadius={58} outerRadius={84} paddingAngle={2} stroke="#FFFFFF" strokeWidth={2}>
                 {data.map((d) => <Cell key={d.name} fill={d.color} />)}
               </Pie>
               <Tooltip contentStyle={tooltipStyle} formatter={(value) => [`${formatNumber(Number(value ?? 0))} vertices`, '']} />
@@ -176,8 +176,8 @@ export function WorkloadChart({ tasks, bare = false }: { tasks: TaskInfo[]; bare
         <ul className="min-w-40 flex-1 space-y-gutter-sm font-body text-body-md">
           {data.map((d) => (
             <li key={d.name} className="flex items-center gap-gutter-sm">
-              <span aria-hidden className="h-2.5 w-2.5 rounded-full border border-secondary-border" style={{ background: d.color }} />
-              <span className="text-secondary-text">{d.name}</span>
+              <span aria-hidden className="h-2.5 w-2.5 rounded-full border border-outline-variant" style={{ background: d.color }} />
+              <span className="text-on-surface-variant">{d.name}</span>
               <span className="ml-auto font-mono text-mono-sm tabular-nums">{formatNumber(d.value)} · {total ? Math.round((d.value / total) * 100) : 0}%</span>
             </li>
           ))}
@@ -191,7 +191,7 @@ export function WorkloadChart({ tasks, bare = false }: { tasks: TaskInfo[]; bare
         <p className="eyebrow">Workload distribution</p>
         <CardTitle>Vertices by task status</CardTitle>
         <CardDescription>
-          {total > 0 ? <><span className="font-mono text-primary-text">{formatNumber(total)}</span> vertices across {formatNumber(tasks.length)} tasks</> : 'How the mesh is split across the task queue.'}
+          {total > 0 ? <><span className="font-mono text-on-surface">{formatNumber(total)}</span> vertices across {formatNumber(tasks.length)} tasks</> : 'How the mesh is split across the task queue.'}
         </CardDescription>
       </CardHeader>
       <CardContent>{body}</CardContent>

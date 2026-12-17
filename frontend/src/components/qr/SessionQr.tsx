@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 
-/** Real per-session QR via `qrcode`, in binding colours (#252525 on #EEEEEE). */
+/** Real per-session QR via `qrcode`, in export colours (#18181B on #FFFFFF). */
 export function SessionQr({ joinUrl, size = 240 }: { joinUrl: string; size?: number }) {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    QRCode.toDataURL(joinUrl, { width: size, margin: 2, color: { dark: '#252525', light: '#EEEEEE' } })
+    QRCode.toDataURL(joinUrl, { width: size, margin: 2, color: { dark: '#18181B', light: '#FFFFFF' } })
       .then((u) => {
         if (alive) setDataUrl(u);
       })
@@ -18,10 +18,10 @@ export function SessionQr({ joinUrl, size = 240 }: { joinUrl: string; size?: num
       alive = false;
     };
   }, [joinUrl, size]);
-  if (error) return <p className="font-body text-body-sm text-primary-text">Could not generate QR code: {error}</p>;
+  if (error) return <p className="font-body text-body-sm text-on-surface">Could not generate QR code: {error}</p>;
   if (!dataUrl)
     return (
-      <div style={{ width: size, height: size }} className="flex items-center justify-center rounded-[12px] bg-secondary-panel font-body text-body-sm text-secondary-text">
+      <div style={{ width: size, height: size }} className="flex items-center justify-center rounded-lg bg-surface-container-low font-body text-body-sm text-on-surface-variant">
         Generating QR code…
       </div>
     );
@@ -31,7 +31,7 @@ export function SessionQr({ joinUrl, size = 240 }: { joinUrl: string; size?: num
       alt={`QR code to join this Qubro session: ${joinUrl}`}
       width={size}
       height={size}
-      className="rounded-[12px] bg-active-element"
+      className="rounded-lg bg-surface-container"
     />
   );
 }

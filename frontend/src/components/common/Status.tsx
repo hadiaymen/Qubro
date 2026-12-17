@@ -3,17 +3,18 @@ import { Badge } from '../ui/badge';
 import { cn } from '../../lib/utils';
 
 /**
- * Status system in the binding monochrome palette: dot + text label,
+ * Status system in the export zinc palette (status-connected /
+ * status-processing / status-idle): dot + text label,
  * never colour alone. Live/processing states pulse (compute-pulse).
  */
 export type StatusTone = 'ok' | 'assigned' | 'idle' | 'warn' | 'bad';
 
 const TONE: Record<StatusTone, { dot: string; badge: 'success' | 'default' | 'muted' | 'warning' | 'danger' }> = {
-  ok: { dot: 'bg-active-element', badge: 'success' },
-  assigned: { dot: 'bg-active-element compute-pulse', badge: 'default' },
-  idle: { dot: 'bg-muted-text', badge: 'muted' },
-  warn: { dot: 'bg-secondary-border', badge: 'warning' },
-  bad: { dot: 'bg-inactive-element', badge: 'danger' },
+  ok: { dot: 'bg-status-connected', badge: 'success' },
+  assigned: { dot: 'bg-status-processing compute-pulse', badge: 'default' },
+  idle: { dot: 'bg-status-idle', badge: 'muted' },
+  warn: { dot: 'bg-outline', badge: 'warning' },
+  bad: { dot: 'bg-error', badge: 'danger' },
 };
 
 export function StatusDot({ tone, className }: { tone: StatusTone; className?: string }) {
@@ -23,7 +24,7 @@ export function StatusDot({ tone, className }: { tone: StatusTone; className?: s
 export function StatusBadge({ tone, label, className }: { tone: StatusTone; label: string; className?: string }) {
   return (
     <Badge variant={TONE[tone].badge} className={className}>
-      <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-full', tone === 'ok' || tone === 'assigned' ? 'bg-main-bg' : TONE[tone].dot, tone === 'assigned' && 'compute-pulse')} />
+      <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-full', tone === 'ok' ? 'bg-on-primary' : TONE[tone].dot, tone === 'assigned' && 'compute-pulse')} />
       {label}
     </Badge>
   );
@@ -65,11 +66,11 @@ export function SessionStatusBadge({ status }: { status: SessionStatus }) {
   return <StatusBadge tone={s.tone} label={s.label} />;
 }
 
-/** Live/idle pill: mono-sm uppercase (binding screens). */
+/** Live/idle pill: mono-sm uppercase (export screens). */
 export function LiveBadge({ live }: { live: boolean }) {
   return (
     <Badge variant={live ? 'success' : 'muted'} className="font-mono text-mono-sm uppercase">
-      <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-full', live ? 'bg-main-bg compute-pulse' : 'bg-secondary-border')} />
+      <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-full', live ? 'bg-on-primary compute-pulse' : 'bg-status-idle')} />
       {live ? 'Live' : 'Idle'}
     </Badge>
   );

@@ -37,16 +37,16 @@ describe('dashboard charts derive from real task state only', () => {
     expect(overallThroughput(tasks)).toBe(Math.round(15000 / 7));
   });
 
-  it('workload distribution groups vertices by status with the binding monochrome palette', () => {
+  it('workload distribution groups vertices by status with the export zinc palette', () => {
     const slices = workloadDistribution([
       task({ id: 'a', status: 'completed', vertexCount: 300 }),
       task({ id: 'b', status: 'pending', vertexCount: 100, completedAt: null }),
       task({ id: 'c', status: 'requeued', vertexCount: 50, completedAt: null }),
     ]);
     expect(slices).toEqual([
-      { name: 'Completed', value: 300, color: '#EEEEEE' },
-      { name: 'Pending', value: 100, color: '#686868' },
-      { name: 'Requeued', value: 50, color: '#D5D5D5' },
+      { name: 'Completed', value: 300, color: '#18181B' },
+      { name: 'Pending', value: 100, color: '#A1A1AA' },
+      { name: 'Requeued', value: 50, color: '#D4D4D8' },
     ]);
   });
 
@@ -60,26 +60,50 @@ describe('dashboard charts derive from real task state only', () => {
   });
 });
 
-describe('binding palette tokens (SPEC-V2 / Stitch 5004728373382669745)', () => {
-  it('index.css carries the exact v2 charcoal tokens', () => {
+describe('binding palette tokens (zip export / design/ZIP-EXPORT-DESIGN.md)', () => {
+  it('index.css carries the exact light-zinc export tokens and fonts', () => {
     const css = readFileSync(join(process.cwd(), 'src/styles/index.css'), 'utf8').toLowerCase();
     for (const token of [
-      '--color-main-bg: #252525',
-      '--color-primary-panel: #303030',
-      '--color-secondary-panel: #383838',
-      '--color-panel-highlight: #454545',
-      '--color-primary-border: #f0f0f0',
-      '--color-secondary-border: #d5d5d5',
-      '--color-primary-text: #f5f5f5',
-      '--color-secondary-text: #b8b8b8',
-      '--color-muted-text: #858585',
+      '--color-primary: #18181b',
+      '--color-on-primary: #ffffff',
+      '--color-primary-container: #e4e4e7',
+      '--color-secondary: #52525b',
+      '--color-secondary-container: #f4f4f5',
+      '--color-surface: #fafafa',
+      '--color-surface-container-low: #f4f4f5',
+      '--color-surface-container: #ffffff',
+      '--color-surface-container-high: #e4e4e7',
+      '--color-on-surface: #18181b',
+      '--color-on-surface-variant: #52525b',
+      '--color-outline: #71717a',
+      '--color-outline-variant: #e4e4e7',
+      '--color-status-connected: #18181b',
+      '--color-status-processing: #3f3f46',
+      '--color-status-idle: #71717a',
+      '--color-error: #27272a',
+      '--color-error-container: #e4e4e7',
+      '--radius-sm: 6px',
+      '--radius-md: 10px',
+      '--radius-lg: 12px',
+      '--radius-xl: 16px',
+      '--spacing-gutter-md: 16px',
+      '--spacing-gutter-lg: 24px',
+      '--spacing-page-margin: 24px',
+      '--text-display-lg: 36px',
+      '--text-headline-lg: 24px',
+      '--text-title-sm: 15px',
+      '--text-body-md: 14px',
+      '--text-mono-md: 13px',
     ]) {
       expect(css).toContain(token);
     }
-    // No leftover violet/teal spec-v1 palette.
-    expect(css).not.toContain('#080b12');
-    expect(css).not.toContain('#8b7cff');
-    expect(css).not.toContain('#45d6c5');
+    expect(css).toContain('family=inter:wght@400;500;600');
+    expect(css).toContain('family=spline+Sans+Mono:wght@400;500'.toLowerCase());
+    expect(css).toContain('"spline sans mono"');
+    // No leftover dark-charcoal or violet/teal palettes, no old mono font.
+    for (const stale of ['#252525', '#303030', '#383838', '#454545', '#f0f0f0', '#f5f5f5', '#080b12', '#8b7cff', '#45d6c5', 'source code pro']) {
+      expect(css).not.toContain(stale);
+    }
   });
 });
 

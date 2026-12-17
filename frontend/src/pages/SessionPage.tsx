@@ -26,7 +26,7 @@ const CompareViewer = lazy(() => import('../components/models/CompareViewer').th
 const MODES: Array<{ value: ResourceMode; label: string }> = [
   { value: 'low', label: 'Low' },
   { value: 'balanced', label: 'Balanced' },
-  { value: 'high', label: 'High' },
+  { value: 'high', label: 'Performance' },
 ];
 
 function useCountdown(targetIso: string | undefined): string {
@@ -53,11 +53,9 @@ function transformSummary(t: ReturnType<typeof useQubro.getState>['transform']):
 }
 
 /**
- * Session route = binding screens 04 (QR pairing), 05 (node management),
- * 06 (live computation) and 07 (results) as ?tab= views, plus a Session
- * view for the task queue. All state is live store state fed by REST +
- * Socket.IO; dummy design values (TFLOPS, GPU cores, speedup, baked GLB)
- * are replaced with real counts or removed.
+ * Session route in the export language: QR pairing, node management,
+ * live computation and results as ?tab= views, plus a Session view for
+ * the task queue. All state is live store state fed by REST + Socket.IO.
  */
 export function SessionPage() {
   const { id } = useParams<{ id: string }>();
@@ -249,7 +247,7 @@ export function SessionPage() {
   if (!id) return <Alert tone="danger">No session id in the URL.</Alert>;
   if (!authed) return <Alert tone="warning">This session was opened without its host/join token (tokens live in this browser tab's session storage and are shown once at creation). Reopen it from the dashboard in the tab where the session was created, or create a new session.</Alert>;
   if (sessionQuery.isError) return <Alert tone="danger">Could not load session {id}: {(sessionQuery.error as Error).message}. Is the backend running?</Alert>;
-  if (!current) return <p className="font-body text-body-sm text-secondary-text">Loading session…</p>;
+  if (!current) return <p className="font-body text-body-sm text-on-surface-variant">Loading session…</p>;
 
   const limits = RESOURCE_LIMITS[resourceMode];
   const comparison = model?.comparison;
@@ -270,7 +268,7 @@ export function SessionPage() {
 
   const resourceControl = (
     <div className="flex flex-wrap items-center gap-gutter-md">
-      <div className="inline-flex rounded-full border-2 border-secondary-border bg-secondary-panel p-gutter-xs" role="radiogroup" aria-label="Resource mode">
+      <div className="inline-flex rounded-lg border border-outline-variant bg-surface-container-low p-gutter-xs" role="radiogroup" aria-label="Resource mode">
         {MODES.map((m) => (
           <button
             key={m.value}
@@ -279,16 +277,16 @@ export function SessionPage() {
             aria-checked={resourceMode === m.value}
             onClick={() => setResourceMode(m.value)}
             className={cn(
-              'rounded-full px-gutter-md py-gutter-xs font-label text-label-lg transition-colors duration-state-change',
-              resourceMode === m.value ? 'bg-active-element text-on-active-element' : 'text-secondary-text hover:text-primary-text',
+              'rounded-sm px-3 py-1.5 font-label text-label-md transition-colors duration-state-change',
+              resourceMode === m.value ? 'bg-surface-container text-on-surface shadow-sm' : 'text-on-surface-variant hover:text-on-surface',
             )}
           >
             {m.label}
           </button>
         ))}
       </div>
-      <p className="font-body text-body-sm text-secondary-text">
-        <span className="font-mono text-mono-sm tabular-nums text-primary-text">
+      <p className="font-body text-body-sm text-on-surface-variant">
+        <span className="font-mono text-mono-sm tabular-nums text-on-surface">
           {limits.maxConcurrentTasksPerNode} tasks, {formatNumber(limits.maxVerticesInFlightPerNode)} vertices in flight
         </span>{' '}
         per node in the selected mode. This session runs as {current.resourceMode} (
@@ -306,7 +304,7 @@ export function SessionPage() {
   );
 
   return (
-    <div className="flex flex-col gap-gutter-md">
+    <div className="flex flex-col gap-gutter-lg">
       <h1 className="sr-only">Session {current.code}</h1>
       {error && <Alert tone="danger">{error}</Alert>}
       {!model && (
@@ -335,30 +333,39 @@ export function SessionPage() {
       </div>
 
       <Tabs value={tab} onValueChange={setTab} className="w-full">
-        {/* binding-04 — QR pairing */}
-        <TabsContent value="pairing" className="grid grid-cols-1 items-stretch gap-gutter-md lg:grid-cols-12">
-          <section className="flex flex-col items-center justify-center gap-gutter-lg rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl lg:col-span-7">
+        {/* QR pairing (export Connect a Device) */}
+        <TabsContent value="pairing" className="grid grid-cols-1 items-stretch gap-gutter-lg lg:grid-cols-12">
+          <section className="flex flex-col items-center justify-center gap-gutter-lg rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-7">
             <div className="flex flex-col items-center gap-gutter-sm text-center">
-              <SectionPill>Pairing Beacon</SectionPill>
-              <h2 className="font-headline text-headline-lg text-primary-text">Connect Your Computing Network</h2>
-              <p className="max-w-md font-body text-body-md text-secondary-text">
+              <SectionPill>Connect a Device</SectionPill>
+              <h2 className="font-headline text-headline-lg text-on-surface">Scan to join this session</h2>
+              <p className="max-w-md font-body text-body-md text-on-surface-variant">
                 Scan the QR code using your smartphone to join this computing session.
               </p>
             </div>
             {joinUrl ? (
               <>
-                <div className="rounded-lg border-4 border-primary-border bg-active-element p-gutter-xl">
+                <div className="rounded-lg border border-outline-variant bg-surface-container p-gutter-md">
                   <SessionQr joinUrl={joinUrl} size={224} />
                 </div>
-                <p className="flex flex-wrap items-center justify-center gap-gutter-sm font-body text-body-sm text-secondary-text">
+                <p className="flex flex-wrap items-center justify-center gap-gutter-sm font-body text-body-sm text-on-surface-variant">
                   <Icon name="timer" className="text-[16px]" /> Token expires in{' '}
-                  <span className="font-mono text-mono-sm tabular-nums text-primary-text">{countdown}</span>
-                  <span>· Session code <span className="font-mono text-mono-sm text-primary-text">{current.code}</span></span>
+                  <span className="font-mono text-mono-sm tabular-nums text-on-surface">{countdown}</span>
+                  <span>· Session code <span className="font-mono text-mono-sm text-on-surface">{current.code}</span></span>
                 </p>
-                <ol className="grid w-full gap-gutter-sm text-left font-body text-body-sm text-secondary-text sm:grid-cols-3">
+                {online > 0 ? (
+                  <p className="flex items-center gap-gutter-sm rounded-lg bg-surface-container-low px-3 py-2.5 font-body text-body-sm text-on-surface" role="status">
+                    <Icon name="check_circle" className="text-[18px]" /> Device successfully connected to session.
+                  </p>
+                ) : (
+                  <p className="flex items-center gap-gutter-sm rounded-lg bg-surface-container-low px-3 py-2.5 font-body text-body-sm text-on-surface-variant" role="status">
+                    <Icon name="progress_activity" className="animate-spin text-[18px]" /> Waiting for device connection…
+                  </p>
+                )}
+                <ol className="grid w-full gap-gutter-sm text-left font-body text-body-sm text-on-surface-variant sm:grid-cols-3">
                   {['Open your phone camera', 'Scan the QR code', 'Tap Join and approve participation'].map((s, i) => (
-                    <li key={s} className="rounded-md border-2 border-secondary-border bg-secondary-panel p-gutter-md">
-                      <span className="font-mono text-mono-sm text-primary-text">{i + 1}</span>
+                    <li key={s} className="rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
+                      <span className="font-mono text-mono-sm text-on-surface">{i + 1}</span>
                       <span className="mt-gutter-xs block">{s}</span>
                     </li>
                   ))}
@@ -373,24 +380,24 @@ export function SessionPage() {
             )}
           </section>
 
-          <aside className="flex flex-col justify-between gap-gutter-lg rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl lg:col-span-5">
+          <aside className="flex flex-col justify-between gap-gutter-lg rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-5">
             <div className="flex flex-col gap-gutter-md">
               <div className="flex items-center justify-between gap-gutter-sm">
-                <span className="font-label text-label-lg uppercase text-primary-text">Session Details</span>
+                <span className="font-label text-label-lg uppercase text-on-surface">Session Details</span>
                 <SessionStatusBadge status={current.status} />
               </div>
-              <div className="flex flex-col gap-gutter-xs rounded-md border-2 border-secondary-border bg-secondary-panel p-gutter-md">
-                <span className="font-label text-label-sm uppercase text-secondary-text">Session ID</span>
-                <span className="font-mono text-headline-md tabular-nums text-primary-text">{current.code}</span>
+              <div className="flex flex-col gap-gutter-xs rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
+                <span className="font-label text-label-sm uppercase text-on-surface-variant">Session ID</span>
+                <span className="font-mono text-headline-md tabular-nums text-on-surface">{current.code}</span>
               </div>
-              <div className="flex flex-col gap-gutter-xs rounded-md border-2 border-secondary-border bg-secondary-panel p-gutter-md">
-                <span className="font-label text-label-sm uppercase text-secondary-text">Connection URL</span>
-                <span className="break-all font-mono text-mono-md text-primary-text">{joinUrl ?? 'Unavailable — join token not in this tab'}</span>
+              <div className="flex flex-col gap-gutter-xs rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
+                <span className="font-label text-label-sm uppercase text-on-surface-variant">Connection URL</span>
+                <span className="break-all font-mono text-mono-md text-on-surface">{joinUrl ?? 'Unavailable — join token not in this tab'}</span>
               </div>
-              <div className="flex items-center justify-between gap-gutter-sm rounded-md border-2 border-secondary-border bg-secondary-panel p-gutter-md">
+              <div className="flex items-center justify-between gap-gutter-sm rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
                 <div>
-                  <span className="block font-label text-label-sm uppercase text-secondary-text">Active Node Count</span>
-                  <span className="font-headline text-headline-lg tabular-nums text-primary-text">
+                  <span className="block font-label text-label-sm uppercase text-on-surface-variant">Active Node Count</span>
+                  <span className="font-headline text-headline-lg tabular-nums text-on-surface">
                     {online} Device{online === 1 ? '' : 's'}
                   </span>
                 </div>
@@ -399,13 +406,13 @@ export function SessionPage() {
                     href={joinUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-gutter-xs rounded-full border-2 border-secondary-border bg-primary-panel px-gutter-md py-gutter-xs font-label text-label-sm text-primary-text transition-colors duration-state-change hover:bg-panel-highlight"
+                    className="inline-flex items-center gap-gutter-xs rounded-full border border-outline-variant bg-surface-container px-gutter-md py-gutter-xs font-label text-label-sm text-on-surface transition-colors duration-state-change hover:bg-surface-container-low"
                   >
                     Preview Mobile <Icon name="arrow_forward" className="text-[14px]" />
                   </a>
                 )}
               </div>
-              <p className="flex items-start gap-gutter-sm font-body text-body-sm text-secondary-text">
+              <p className="flex items-start gap-gutter-sm font-body text-body-sm text-on-surface-variant">
                 <Icon name="shield" className="mt-0.5 shrink-0 text-[16px]" />
                 Join tokens are hashed before storage and expire automatically. Revoking disconnects all nodes and invalidates the join link immediately.
               </p>
@@ -435,12 +442,12 @@ export function SessionPage() {
           </aside>
         </TabsContent>
 
-        {/* binding-05 — Node management */}
+        {/* Node management */}
         <TabsContent value="nodes" className="flex flex-col gap-gutter-md">
-          <header className="flex flex-wrap items-center justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel px-gutter-xl py-gutter-lg">
+          <header className="flex flex-wrap items-center justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container px-gutter-lg py-gutter-lg">
             <div className="flex flex-col gap-gutter-xs">
-              <h2 className="font-headline text-headline-lg text-primary-text">Node Management</h2>
-              <p className="font-body text-body-sm text-secondary-text">
+              <h2 className="font-headline text-headline-lg text-on-surface">Node Management</h2>
+              <p className="font-body text-body-sm text-on-surface-variant">
                 Session <span className="font-mono text-mono-sm">{current.code}</span> · {online} connected, {disconnected} disconnected
               </p>
             </div>
@@ -460,7 +467,7 @@ export function SessionPage() {
           ) : (
             <>
               <NodeList nodes={nodes} tasks={tasks} />
-              <section aria-label="Share of completed vertices" className="rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl">
+              <section aria-label="Share of completed vertices" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
                 <SectionPill>Share of Completed Vertices</SectionPill>
                 <div className="mt-gutter-lg space-y-gutter-md">
                   {nodes.map((n) => {
@@ -470,7 +477,7 @@ export function SessionPage() {
                         <div className="mb-gutter-xs flex items-center gap-gutter-sm font-body text-body-md">
                           <StatusDot tone={n.status === 'offline' ? 'bad' : n.status === 'busy' ? 'assigned' : 'ok'} />
                           <span>{n.deviceLabel}</span>
-                          <span className="ml-auto font-mono text-mono-sm tabular-nums text-secondary-text">
+                          <span className="ml-auto font-mono text-mono-sm tabular-nums text-on-surface-variant">
                             {share}% of vertices · {formatNumber(n.tasksCompleted)} tasks
                           </span>
                         </div>
@@ -484,7 +491,7 @@ export function SessionPage() {
           )}
         </TabsContent>
 
-        {/* binding-06 — Live computation */}
+        {/* Live computation */}
         <TabsContent value="live" className="flex flex-col gap-gutter-md">
           <section className="grid grid-cols-2 gap-gutter-md lg:grid-cols-5" aria-label="Task totals">
             <StatCard label="Total Tasks" value={formatNumber(tasks.length)} />
@@ -496,33 +503,33 @@ export function SessionPage() {
             </div>
           </section>
 
-          <section className="grid grid-cols-1 gap-gutter-md lg:grid-cols-12">
-            <div className="flex flex-col justify-between gap-gutter-lg rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl lg:col-span-8">
+          <section className="grid grid-cols-1 gap-gutter-lg lg:grid-cols-12">
+            <div className="flex flex-col justify-between gap-gutter-lg rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-8">
               <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                 <div className="flex items-center gap-gutter-sm">
-                  <span aria-hidden className={cn('h-2.5 w-2.5 rounded-full bg-active-element', processing > 0 && 'compute-pulse')} />
-                  <h2 className="font-headline text-headline-md text-primary-text">Network Activity &amp; Throughput</h2>
+                  <span aria-hidden className={cn('h-2.5 w-2.5 rounded-full bg-primary', processing > 0 && 'compute-pulse')} />
+                  <h2 className="font-headline text-headline-md text-on-surface">Network Activity &amp; Throughput</h2>
                 </div>
-                <span className="font-mono text-mono-sm uppercase tabular-nums text-secondary-text">
+                <span className="font-mono text-mono-sm uppercase tabular-nums text-on-surface-variant">
                   {formatNumber(throughput)} Vertices/Sec
                 </span>
               </div>
-              <div className="flex flex-1 items-center justify-center rounded-md border-2 border-secondary-border bg-main-bg p-gutter-lg">
+              <div className="flex flex-1 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
                 <div className="w-full">
                   <ThroughputChart tasks={tasks} bare />
                 </div>
               </div>
               <div className="flex flex-col gap-gutter-sm">
                 <div className="flex flex-wrap justify-between gap-gutter-sm">
-                  <span className="font-label text-label-lg uppercase text-primary-text">
+                  <span className="font-label text-label-lg uppercase text-on-surface">
                     Vertex Transform Progress{reconstructing ? ' · Reconstructing…' : ''}
                   </span>
-                  <span className="font-mono text-mono-md tabular-nums text-primary-text">{progress}%</span>
+                  <span className="font-mono text-mono-md tabular-nums text-on-surface">{progress}%</span>
                 </div>
-                <div className="h-3 w-full overflow-hidden rounded-full border-2 border-secondary-border bg-secondary-panel">
-                  <div className="h-full bg-active-element transition-all duration-surface-enter" style={{ width: `${progress}%` }} />
+                <div className="h-2 w-full overflow-hidden rounded-full border border-outline-variant bg-surface-container-low">
+                  <div className="h-full bg-primary transition-all duration-surface-enter" style={{ width: `${progress}%` }} />
                 </div>
-                <p className="font-mono text-mono-sm tabular-nums text-secondary-text">
+                <p className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
                   {formatNumber(verticesDone)} / {formatNumber(verticesTotal)} vertices · {completed} of {tasks.length} tasks completed
                 </p>
                 <div className="flex flex-wrap items-center gap-gutter-sm pt-gutter-xs">
@@ -535,11 +542,11 @@ export function SessionPage() {
               </div>
             </div>
 
-            <aside className="flex flex-col justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl lg:col-span-4">
+            <aside className="flex flex-col justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-4">
               <SectionPill>Task Allocation</SectionPill>
               <div className="flex flex-col gap-gutter-md">
                 {nodes.length === 0 ? (
-                  <p className="font-body text-body-sm text-secondary-text">No nodes connected yet — pair a phone to see its task allocation.</p>
+                  <p className="font-body text-body-sm text-on-surface-variant">No nodes connected yet — pair a phone to see its task allocation.</p>
                 ) : (
                   nodes.map((n) => {
                     const mine = tasks.filter((t) => t.nodeId === n.id);
@@ -548,13 +555,13 @@ export function SessionPage() {
                     return (
                       <div key={n.id} className="flex flex-col gap-gutter-xs">
                         <div className="flex justify-between gap-gutter-sm">
-                          <span className="truncate font-title text-title-sm text-primary-text">{n.deviceLabel}</span>
-                          <span className="font-mono text-mono-sm tabular-nums text-secondary-text">
+                          <span className="truncate font-title text-title-sm text-on-surface">{n.deviceLabel}</span>
+                          <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
                             {formatNumber(done)} / {formatNumber(mine.length)}
                           </span>
                         </div>
-                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-secondary-panel">
-                          <div className="h-full bg-active-element transition-all duration-surface-enter" style={{ width: `${pct}%` }} />
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-container-low">
+                          <div className="h-full bg-primary transition-all duration-surface-enter" style={{ width: `${pct}%` }} />
                         </div>
                       </div>
                     );
@@ -569,10 +576,10 @@ export function SessionPage() {
 
           <div className="grid grid-cols-1 gap-gutter-md lg:grid-cols-2">
             <WorkloadChart tasks={tasks} />
-            <section aria-label="Live event log" className="rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl">
+            <section aria-label="Live event log" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
               <SectionPill>Live Event Log</SectionPill>
               {activity.length === 0 ? (
-                <p className="mt-gutter-md flex items-center gap-gutter-sm font-body text-body-sm text-secondary-text">
+                <p className="mt-gutter-md flex items-center gap-gutter-sm font-body text-body-sm text-on-surface-variant">
                   <Icon name="hourglass_empty" className="text-[18px]" /> Waiting for nodes — events appear as tasks are assigned and validated.
                 </p>
               ) : (
@@ -581,7 +588,7 @@ export function SessionPage() {
                     <li key={a.id} className="flex gap-gutter-sm">
                       <Icon name="check_circle" className="mt-0.5 shrink-0 text-[16px]" />
                       <span className="flex-1">{a.message}</span>
-                      <span className="shrink-0 font-mono text-mono-sm tabular-nums text-secondary-text">{new Date(a.at).toLocaleTimeString()}</span>
+                      <span className="shrink-0 font-mono text-mono-sm tabular-nums text-on-surface-variant">{new Date(a.at).toLocaleTimeString()}</span>
                     </li>
                   ))}
                 </ul>
@@ -590,10 +597,10 @@ export function SessionPage() {
           </div>
 
           {model && model.transformedVertices && (
-            <section aria-label="Reconstructed output" className="rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl">
+            <section aria-label="Reconstructed output" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
               <SectionPill>Reconstructed Output</SectionPill>
               <div className="mt-gutter-md">
-                <Suspense fallback={<p className="font-body text-body-sm text-secondary-text">Loading viewer…</p>}>
+                <Suspense fallback={<p className="font-body text-body-sm text-on-surface-variant">Loading viewer…</p>}>
                   <ModelViewer url={model.objectUrl} transformedVertices={model.transformedVertices} showTransformed height={300} />
                 </Suspense>
               </div>
@@ -601,7 +608,7 @@ export function SessionPage() {
           )}
         </TabsContent>
 
-        {/* binding-07 — Results */}
+        {/* Results */}
         <TabsContent value="results" className="flex flex-col gap-gutter-md">
           {!model?.transformedVertices ? (
             <EmptyState
@@ -616,10 +623,10 @@ export function SessionPage() {
             />
           ) : (
             <>
-              <header className="flex flex-wrap items-center justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel px-gutter-xl py-gutter-lg">
+              <header className="flex flex-wrap items-center justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container px-gutter-lg py-gutter-lg">
                 <div>
-                  <h2 className="font-headline text-headline-lg text-primary-text">Computation Results</h2>
-                  <p className="font-mono text-mono-sm text-secondary-text">
+                  <h2 className="font-headline text-headline-lg text-on-surface">Computation Results</h2>
+                  <p className="font-mono text-mono-sm text-on-surface-variant">
                     {model.name} ·{' '}
                     {comparison
                       ? comparison.withinTolerance
@@ -638,8 +645,8 @@ export function SessionPage() {
                 </div>
               </header>
 
-              <div className="grid grid-cols-1 gap-gutter-md lg:grid-cols-12">
-                <section className="flex flex-col justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl lg:col-span-5">
+              <div className="grid grid-cols-1 gap-gutter-lg lg:grid-cols-12">
+                <section className="flex flex-col justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-5">
                   <SectionPill>Run Summary</SectionPill>
                   <div className="flex flex-col gap-gutter-sm">
                     {(
@@ -652,29 +659,29 @@ export function SessionPage() {
                         ['MAX DIFF VS LOCAL', comparison ? comparison.maxDiff.toExponential(2) : '—'],
                       ] as Array<[string, string]>
                     ).map(([label, value]) => (
-                      <div key={label} className="flex justify-between gap-gutter-sm rounded-md border-2 border-secondary-border bg-secondary-panel p-gutter-md">
-                        <span className="font-label text-label-sm text-secondary-text">{label}</span>
-                        <span className="font-mono text-mono-md tabular-nums text-primary-text">{value}</span>
+                      <div key={label} className="flex justify-between gap-gutter-sm rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
+                        <span className="font-label text-label-sm text-on-surface-variant">{label}</span>
+                        <span className="font-mono text-mono-md tabular-nums text-on-surface">{value}</span>
                       </div>
                     ))}
                   </div>
-                  <p className="font-body text-body-sm text-secondary-text">
+                  <p className="font-body text-body-sm text-on-surface-variant">
                     The download is the raw Float32 vertex buffer (x, y, z per vertex) exactly as reconstructed — QUBRO does not yet repackage it as a GLB.
                   </p>
                 </section>
 
-                <section className="flex flex-col justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl lg:col-span-7">
+                <section className="flex flex-col justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-7">
                   <SectionPill>Node Contribution</SectionPill>
                   <div className="flex flex-col gap-gutter-sm">
                     {contributions.length === 0 ? (
-                      <p className="font-body text-body-sm text-secondary-text">No per-node completions recorded yet (this output may be from the local baseline).</p>
+                      <p className="font-body text-body-sm text-on-surface-variant">No per-node completions recorded yet (this output may be from the local baseline).</p>
                     ) : (
                       contributions.map((c) => {
                         const share = completed ? ((c.tasks / completed) * 100).toFixed(1) : '0.0';
                         return (
-                          <div key={c.node} className="flex items-center justify-between gap-gutter-sm rounded-full border-2 border-secondary-border bg-secondary-panel px-gutter-lg py-gutter-md">
-                            <span className="truncate font-title text-title-sm text-primary-text">{c.node}</span>
-                            <span className="shrink-0 font-mono text-mono-md tabular-nums text-primary-text">
+                          <div key={c.node} className="flex items-center justify-between gap-gutter-sm rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2.5">
+                            <span className="truncate font-title text-title-sm text-on-surface">{c.node}</span>
+                            <span className="shrink-0 font-mono text-mono-md tabular-nums text-on-surface">
                               {formatNumber(c.tasks)} tasks · {share}%
                             </span>
                           </div>
@@ -693,9 +700,9 @@ export function SessionPage() {
                         ] as Array<[string, boolean]>
                       ).map(([label, ok]) => (
                         <li key={label} className="flex items-center gap-gutter-sm">
-                          <Icon name={ok ? 'check_circle' : 'radio_button_unchecked'} className={cn('text-[18px]', !ok && 'text-muted-text')} />
-                          <span className={ok ? undefined : 'text-secondary-text'}>{label}</span>
-                          <span className="ml-auto font-mono text-mono-sm uppercase text-secondary-text">{ok ? 'Passed' : 'Pending'}</span>
+                          <Icon name={ok ? 'check_circle' : 'radio_button_unchecked'} className={cn('text-[18px]', !ok && 'text-outline')} />
+                          <span className={ok ? undefined : 'text-on-surface-variant'}>{label}</span>
+                          <span className="ml-auto font-mono text-mono-sm uppercase text-on-surface-variant">{ok ? 'Passed' : 'Pending'}</span>
                         </li>
                       ))}
                     </ul>
@@ -709,13 +716,13 @@ export function SessionPage() {
                 </section>
               </div>
 
-              <section aria-label="3D geometry comparison" className="rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl">
+              <section aria-label="3D geometry comparison" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
                 <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                   <SectionPill>Original vs Transformed</SectionPill>
-                  <span className="font-body text-body-sm text-secondary-text">Drag the divider to compare the input buffer with the reconstructed output.</span>
+                  <span className="font-body text-body-sm text-on-surface-variant">Drag the divider to compare the input buffer with the reconstructed output.</span>
                 </div>
                 <div className="mt-gutter-md">
-                  <Suspense fallback={<p className="font-body text-body-sm text-secondary-text">Loading comparison viewer…</p>}>
+                  <Suspense fallback={<p className="font-body text-body-sm text-on-surface-variant">Loading comparison viewer…</p>}>
                     <CompareViewer
                       original={model.vertices}
                       transformed={model.transformedVertices}
@@ -742,12 +749,12 @@ export function SessionPage() {
 
         {/* Session: task queue + transform + activity + controls */}
         <TabsContent value="session" className="flex flex-col gap-gutter-md">
-          <header className="flex flex-wrap items-center justify-between gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel px-gutter-xl py-gutter-lg">
+          <header className="flex flex-wrap items-center justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container px-gutter-lg py-gutter-lg">
             <div className="flex flex-col gap-gutter-xs">
-              <h2 className="font-headline text-headline-lg text-primary-text">
+              <h2 className="font-headline text-headline-lg text-on-surface">
                 Session <span className="font-mono">{current.code}</span>
               </h2>
-              <p className="font-body text-body-sm text-secondary-text">
+              <p className="font-body text-body-sm text-on-surface-variant">
                 <span className="font-mono text-mono-sm">{model?.name ?? current.modelName ?? 'No model loaded'}</span> · {nodes.length} connected worker
                 {nodes.length === 1 ? '' : 's'} · Expires {new Date(current.expiresAt).toLocaleString()}
               </p>
@@ -763,15 +770,15 @@ export function SessionPage() {
           {resourceControl}
 
           <div className="grid grid-cols-1 gap-gutter-md lg:grid-cols-3">
-            <section aria-label="Task queue" className="rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl lg:col-span-2">
+            <section aria-label="Task queue" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-2">
               <SectionPill>Task Queue</SectionPill>
-              <p className="mb-gutter-md mt-gutter-sm font-body text-body-sm text-secondary-text">
+              <p className="mb-gutter-md mt-gutter-sm font-body text-body-sm text-on-surface-variant">
                 Vertex-transform batches{tasks.length ? ` · ${Math.min(50, tasks.length)} / ${tasks.length} shown` : ' · generated when processing starts'}
               </p>
               <TaskTable tasks={tasks} nodes={nodes} />
             </section>
             <div className="flex flex-col gap-gutter-md">
-              <section aria-label="Transform" className="rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl">
+              <section aria-label="Transform" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
                 <SectionPill>Transform</SectionPill>
                 <div className="mt-gutter-md space-y-gutter-sm font-body text-body-md">
                   {(
@@ -783,12 +790,12 @@ export function SessionPage() {
                     ] as Array<[string, string]>
                   ).map(([k, v]) => (
                     <div key={k} className="flex items-center justify-between gap-gutter-sm">
-                      <span className="text-secondary-text">{k}</span>
+                      <span className="text-on-surface-variant">{k}</span>
                       <span className="font-mono text-mono-sm tabular-nums">{v}</span>
                     </div>
                   ))}
                   <div className="pt-gutter-xs">
-                    <div className="mb-gutter-xs flex justify-between font-body text-body-sm text-secondary-text">
+                    <div className="mb-gutter-xs flex justify-between font-body text-body-sm text-on-surface-variant">
                       <span>Overall mesh progress</span>
                       <span className="font-mono text-mono-sm tabular-nums">{progress}%</span>
                     </div>
@@ -796,15 +803,15 @@ export function SessionPage() {
                   </div>
                 </div>
               </section>
-              <section aria-label="Session activity" className="rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-xl">
+              <section aria-label="Session activity" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
                 <SectionPill>Event Log</SectionPill>
                 {activity.length === 0 ? (
-                  <p className="mt-gutter-md font-body text-body-sm text-secondary-text">No events yet — node joins and task completions will appear here.</p>
+                  <p className="mt-gutter-md font-body text-body-sm text-on-surface-variant">No events yet — node joins and task completions will appear here.</p>
                 ) : (
                   <ul className="mt-gutter-md space-y-gutter-sm font-body text-body-md">
                     {activity.slice(0, 8).map((a) => (
                       <li key={a.id} className="flex gap-gutter-md">
-                        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-secondary-text">{new Date(a.at).toLocaleTimeString()}</span>
+                        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-on-surface-variant">{new Date(a.at).toLocaleTimeString()}</span>
                         <span>{a.message}</span>
                       </li>
                     ))}

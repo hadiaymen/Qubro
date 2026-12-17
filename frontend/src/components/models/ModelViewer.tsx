@@ -51,8 +51,9 @@ export interface ModelViewerProps {
 }
 
 /**
- * Interactive 3D preview (binding-03 viewport): R3F + Drei OrbitControls +
- * grid floor, wireframe/solid toggle, binding monochrome colours.
+ * Interactive 3D preview (export viewport): R3F + Drei OrbitControls +
+ * grid floor, wireframe/solid toggle, export zinc colours on a
+ * light-grey viewport (surface-container-low).
  * Lazy-loaded so Three.js never lands in the landing/dashboard bundles.
  */
 export function ModelViewer({
@@ -60,24 +61,24 @@ export function ModelViewer({
   transformedVertices,
   showTransformed,
   vertices,
-  pointsColor = '#EEEEEE',
+  pointsColor = '#18181B',
   wireframe,
   height = 420,
 }: ModelViewerProps) {
   return (
-    <div style={{ height }} className="w-full overflow-hidden rounded-md border-2 border-secondary-border bg-main-bg">
-      <Suspense fallback={<div className="flex h-full items-center justify-center font-body text-body-sm text-secondary-text">Loading 3D viewer…</div>}>
+    <div style={{ height }} className="w-full overflow-hidden rounded-lg border border-outline-variant bg-surface-container-low">
+      <Suspense fallback={<div className="flex h-full items-center justify-center font-body text-body-sm text-on-surface-variant">Loading 3D viewer…</div>}>
         <Canvas camera={{ position: [2.5, 2, 3], fov: 50 }}>
           <ambientLight intensity={0.7} />
           <directionalLight position={[5, 5, 5]} intensity={1.2} />
           {url && <GltfModel url={url} wireframe={wireframe} />}
           {vertices && <PointCloud vertices={vertices} color={pointsColor} />}
-          {showTransformed && transformedVertices && <PointCloud vertices={transformedVertices} color="#EEEEEE" />}
+          {showTransformed && transformedVertices && <PointCloud vertices={transformedVertices} color="#18181B" />}
           <Grid
             position={[0, -1.01, 0]}
             args={[10, 10]}
-            cellColor="#383838"
-            sectionColor="#686868"
+            cellColor="#E4E4E7"
+            sectionColor="#D4D4D8"
             fadeDistance={14}
             infiniteGrid
           />

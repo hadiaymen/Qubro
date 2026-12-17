@@ -31,7 +31,7 @@ export function NotFoundPage() {
 }
 
 function Fallback() {
-  return <p className="py-gutter-xl text-center font-body text-body-sm text-secondary-text">Loading…</p>;
+  return <p className="py-gutter-lg text-center font-body text-body-sm text-on-surface-variant">Loading…</p>;
 }
 
 export const router = createBrowserRouter([

@@ -2,15 +2,15 @@ import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils';
 
-/** Monochrome status pills per the binding design. */
+/** Monochrome status pills per the export design. */
 const badgeVariants = cva('inline-flex items-center gap-1.5 rounded-full px-gutter-md py-gutter-xs font-label text-label-sm', {
   variants: {
     variant: {
-      default: 'bg-secondary-panel text-primary-text border-2 border-secondary-border',
-      success: 'bg-active-element text-on-active-element',
-      warning: 'bg-secondary-panel text-primary-text border-2 border-dashed border-secondary-border',
-      danger: 'bg-main-bg text-primary-text border-2 border-primary-border',
-      muted: 'bg-inactive-element text-on-inactive-element',
+      default: 'bg-surface-container-low text-on-surface border border-outline-variant',
+      success: 'bg-primary text-on-primary',
+      warning: 'bg-surface-container text-on-surface border border-dashed border-outline',
+      danger: 'bg-error-container text-error border border-outline-variant',
+      muted: 'bg-surface-container-low text-on-surface-variant',
     },
   },
   defaultVariants: { variant: 'default' },

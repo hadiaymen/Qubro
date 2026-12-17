@@ -26,21 +26,23 @@ describe('route smoke: every route renders without crashing', () => {
   it('landing (/) renders the product intro + dashboard CTA', () => {
     renderWithRouter(<LandingPage />);
     expect(screen.getByText('Your Network Is Your Supercomputer.')).toBeTruthy();
-    expect(screen.getAllByText('START COMPUTING').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Start Computing/).length).toBeGreaterThan(0);
     expect(screen.getByText('Your Devices. One Computing Network.')).toBeTruthy();
   });
 
   it('dashboard renders stats from real (empty) state', () => {
     renderWithRouter(<DashboardPage />);
-    expect(screen.getByText('Dashboard')).toBeTruthy();
-    expect(screen.getByText('Connected Nodes')).toBeTruthy();
-    expect(screen.getByText(/No nodes connected yet/)).toBeTruthy();
+    expect(screen.getByText('Your Computing Network')).toBeTruthy();
+    expect(screen.getAllByText('Connected Devices').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Your network is waiting for devices/)).toBeTruthy();
+    expect(screen.getByText(/New Compute Session/)).toBeTruthy();
+    expect(screen.getByText('Computation Type')).toBeTruthy();
   });
 
   it('model page renders the upload UI', () => {
     renderWithRouter(<ModelPage />);
     expect(screen.getByText('3D Viewport')).toBeTruthy();
-    expect(screen.getByText('Browse File')).toBeTruthy();
+    expect(screen.getByText('Browse Files')).toBeTruthy();
     expect(screen.getByText('Asset Telemetry')).toBeTruthy();
   });
 

@@ -97,10 +97,12 @@ opens). The `vision_bundle` chunk (~131 KB) comes from Drei.
 
 ## Known gaps / not yet done
 
-- The binding Stitch design (project `5004728373382669745`, 9 screens) is
-  implemented exactly — charcoal tokens `#252525/#303030/#383838/#454545`,
-  borders `#F0F0F0/#D5D5D5`, text `#F5F5F5/#B8B8B8/#858585`, Inter +
-  Source Code Pro + Material Symbols. See `../design/BINDING-DESIGN.md`.
+- The binding frontend design is the Stitch zip export
+  (`../design/zip-export/…`): light zinc monochrome (`#18181B` primary,
+  `#FAFAFA` surface, white cards, `#E4E4E7` borders), Inter +
+  Spline Sans Mono + Material Symbols. See
+  `../design/ZIP-EXPORT-DESIGN.md` (supersedes the dark-charcoal
+  `BINDING-DESIGN.md`).
 - Physical-phone acceptance is not run from this VM — simulated/browser
   nodes prove the flow; a real phone QR scan, mobile-browser background
   suspension and thermals/battery remain untested on hardware.
@@ -109,7 +111,7 @@ opens). The `vision_bundle` chunk (~131 KB) comes from Drei.
 - Host tokens live in `sessionStorage`: opening a session URL in a new tab
   shows an honest "token missing" message instead of the session. The loaded
   GLB model is in-memory only, so a full reload loses it.
-- `lucide-react` remains in `package.json`, now unused (binding design uses
+- `lucide-react` remains in `package.json`, now unused (the design uses
   Material Symbols).
 - `npm install` at the repo root is the supported install; plain
   `npm install` inside `frontend/` needed `--legacy-peer-deps` (npm 10 arborist

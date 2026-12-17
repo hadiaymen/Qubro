@@ -52,7 +52,7 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
     await test.step('Step 1: open Qubro on the computer (landing, backend live)', async () => {
       await host.goto('/');
       await expect(host.getByText(/Your Network Is Your Supercomputer/).first()).toBeVisible();
-      await expect(host.getByText(/BACKEND (OK|LIVE)|Backend live/)).toBeVisible({ timeout: 30_000 });
+      await expect(host.getByText(/Backend ok ·/)).toBeVisible({ timeout: 30_000 });
       log('landing rendered, backend health reported live in UI');
     });
 
@@ -123,7 +123,7 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
         const nodePage = await ctx.newPage();
         nodePages.push(nodePage);
         await nodePage.goto(joinUrl);
-        const consent = nodePage.getByRole('button', { name: /I consent — join as a compute node/ });
+        const consent = nodePage.getByRole('button', { name: /Participate in Computing/ });
         await expect(consent).toBeVisible({ timeout: 30_000 });
         await consent.click();
         // Functional gate: the node is registered with the backend.

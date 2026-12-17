@@ -3,24 +3,24 @@ import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils';
 
-/** Pill buttons per the binding design: active-element fill, 2px border, label-lg. */
+/** Export buttons: rounded (8px), primary zinc fill / white secondary, label-lg. */
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-gutter-sm whitespace-nowrap rounded-full border-2 font-label text-label-lg transition-colors duration-state-change focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
+  'inline-flex items-center justify-center gap-gutter-sm whitespace-nowrap rounded border font-label text-label-lg transition-colors duration-state-change focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
   {
     variants: {
       variant: {
-        default: 'bg-active-element text-on-active-element border-primary-border hover:bg-secondary-border',
-        secondary: 'bg-secondary-panel text-on-secondary-panel border-primary-border hover:bg-panel-highlight',
-        outline: 'bg-secondary-panel text-on-secondary-panel border-secondary-border hover:bg-panel-highlight',
-        ghost: 'border-transparent text-primary-text hover:bg-secondary-panel',
-        /** Destructive stays monochrome (binding palette): main-bg fill, primary border. */
-        destructive: 'bg-main-bg text-primary-text border-primary-border hover:bg-panel-highlight',
+        default: 'bg-primary text-on-primary border-primary hover:opacity-90',
+        secondary: 'bg-surface-container text-on-surface border-outline-variant hover:bg-surface-container-low',
+        outline: 'bg-surface-container text-on-surface border-outline-variant hover:bg-surface-container-low',
+        ghost: 'border-transparent text-on-surface hover:bg-surface-container-low',
+        /** Destructive stays monochrome (export error token #27272A on white). */
+        destructive: 'bg-surface-container text-error border-outline-variant hover:bg-error-container',
       },
       size: {
-        default: 'px-gutter-lg py-gutter-sm',
-        sm: 'px-gutter-md py-gutter-xs',
-        lg: 'px-gutter-xl py-gutter-md',
-        icon: 'h-11 w-11 rounded-[12px] p-0',
+        default: 'px-gutter-md py-2',
+        sm: 'px-3 py-1.5',
+        lg: 'px-gutter-lg py-2.5',
+        icon: 'h-9 w-9 rounded p-0',
       },
     },
     defaultVariants: { variant: 'default', size: 'default' },
