@@ -1,9 +1,11 @@
 # QUBRO — Your Network Is Your Supercomputer.
 
 Browser-based distributed computing platform. Upload a GLB 3D model in the
-browser, generate a QR code, connect smartphones as compute nodes, distribute
-vertex-transformation workloads, collect and validate results, and reconstruct
-the final output.
+browser (the original preview stays hidden), click CREATE to generate a secure
+QR session, connect the required smartphones as compute nodes, distribute
+vertex-transformation workloads, collect and validate results, reveal the
+reconstructed geometry top-to-bottom, then orbit/zoom/pan and transform it
+interactively.
 
 ## Structure
 
@@ -33,13 +35,15 @@ npm run dev:frontend        # frontend on :5173
 
 ## Docs
 
-- `SPEC-V3.md` / `SPEC-V4-QR-BUGFIX.md` — latest verification and QR
+- `SPEC-V5.md` — QR-first distributed 3D workflow specification
+- `SPEC-V3.md` / `SPEC-V4-QR-BUGFIX.md` — earlier verification and QR
   pairing specifications
 - `SPEC-V2.md` / `SPEC.md` — earlier specifications
 - `PLAN.md` — implementation plan
 - `ARCHITECTURE.md` — system architecture
 - `DEPLOYMENT.md` — deployment guide
-- `REPORT-V3.md` — latest engineering verification report
+- `REPORT-V5.md` — latest QR-first workflow verification report
+- `REPORT-V3.md` — earlier engineering verification report
 - `REPORT-V2.md` / `REPORT.md` — earlier engineering reports
 
 ## QR / LAN phone testing

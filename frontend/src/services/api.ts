@@ -1,13 +1,20 @@
 import { API_URL, buildJoinUrl } from '../lib/env';
-import type {
-  Capabilities,
-  DeviceInfo,
-  NodeInfo,
-  ResourceMode,
-  SessionInfo,
-  SessionResultInfo,
-  TaskInfo,
-  TransformDescriptor,
+import {
+  DEFAULT_MINIMUM_NODES,
+  DEFAULT_PREPARATION_SECONDS,
+  MAX_MINIMUM_NODES,
+  MAX_PREPARATION_SECONDS,
+  MIN_MINIMUM_NODES,
+  MIN_PREPARATION_SECONDS,
+  type Capabilities,
+  type DeviceInfo,
+  type NodeInfo,
+  type ResourceMode,
+  type SessionInfo,
+  type SessionResultInfo,
+  type TaskInfo,
+  type TransformDescriptor,
+  type WorkflowConfig,
 } from '@qubro/shared';
 
 /**
@@ -123,7 +130,22 @@ function assertSession(value: unknown): SessionInfo {
   ) {
     throw invalid('missing session id, code, expiry or vertex count');
   }
-  return s as SessionInfo;
+  // Workflow config (SPEC-V5): older backends omit both fields, so default
+  // them; a present-but-malformed value is an invalid response, not
+  // something to silently paper over.
+  const minimumNodes = s.minimumNodes ?? DEFAULT_MINIMUM_NODES;
+  const preparationSeconds = s.preparationSeconds ?? DEFAULT_PREPARATION_SECONDS;
+  if (
+    !Number.isInteger(minimumNodes) ||
+    minimumNodes < MIN_MINIMUM_NODES ||
+    minimumNodes > MAX_MINIMUM_NODES ||
+    !Number.isInteger(preparationSeconds) ||
+    preparationSeconds < MIN_PREPARATION_SECONDS ||
+    preparationSeconds > MAX_PREPARATION_SECONDS
+  ) {
+    throw invalid('malformed workflow configuration (minimumNodes/preparationSeconds)');
+  }
+  return { ...(s as SessionInfo), minimumNodes, preparationSeconds };
 }
 
 function assertNode(value: unknown): NodeInfo {
@@ -146,7 +168,14 @@ export interface CreateSessionRequest {
   modelName?: string;
   vertexCount?: number;
   transform?: TransformDescriptor;
+  /** Connected nodes required before processing (UI: 1..20; default 1). */
+  minimumNodes?: number;
+  /** Preparation-stage budget in seconds (0..300; default 45). */
+  preparationSeconds?: number;
 }
+
+/** PATCH workflow config — provide at least one field. */
+export type UpdateWorkflowConfigRequest = Partial<WorkflowConfig>;
 
 export interface CreateSessionResponse {
   session: SessionInfo;
@@ -199,6 +228,17 @@ export const api = {
   getSession: (id: string, tokens: SessionTokens) =>
     request<{ session: SessionInfo }>(`/api/sessions/${encodeURIComponent(id)}`, undefined, tokens)
       .then((r) => assertSession(r.session)),
+  /**
+   * Host-only: update minimumNodes/preparationSeconds. The backend only
+   * allows this while the session is live and before any task exists
+   * (409 once processing has started).
+   */
+  updateWorkflowConfig: (id: string, body: UpdateWorkflowConfigRequest, hostToken: string) =>
+    request<{ session: SessionInfo }>(
+      `/api/sessions/${encodeURIComponent(id)}/workflow`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+      { hostToken },
+    ).then((r) => assertSession(r.session)),
   joinSession: async (
     id: string,
     body: {

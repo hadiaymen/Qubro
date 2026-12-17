@@ -21,6 +21,7 @@ export interface Controllers {
   networkInfo: AsyncHandler;
   createSession: AsyncHandler;
   getSession: AsyncHandler;
+  updateWorkflow: AsyncHandler;
   joinSession: AsyncHandler;
   deleteSession: AsyncHandler;
   stopSession: AsyncHandler;
@@ -65,6 +66,13 @@ export function createControllers(deps: ControllerDeps): Controllers {
       const session = await deps.sessions.getSession(req.params.id);
       await deps.sessions.assertLive(session);
       res.json({ session: toSessionInfo(session) });
+    },
+
+    // Host-only (route middleware): adjust minimumNodes/preparationSeconds
+    // before any task exists; 409 once processing has started.
+    updateWorkflow: async (req, res) => {
+      const session = await deps.sessions.updateWorkflowConfig(req.params.id, req.body);
+      res.json({ session });
     },
 
     joinSession: async (req, res) => {

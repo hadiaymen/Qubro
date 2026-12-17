@@ -99,14 +99,29 @@ export interface CreatedSession {
   hostToken: string;
   joinUrl: string | null;
   network: unknown;
+  /** Full session info as returned by POST /api/sessions. */
+  session: {
+    minimumNodes: number;
+    preparationSeconds: number;
+    [key: string]: unknown;
+  };
 }
 
 export async function createSession(
   api: TestServer['api'],
   body: Record<string, unknown> = {},
 ): Promise<CreatedSession> {
-  const res = await api.post('/api/sessions').send(body).expect(201);
+  // SPEC-V5: sessions now default to minimumNodes=1, which gates the first
+  // task until a node connects. Most pre-v5 tests deliberately queue tasks
+  // before any node joins (legacy behaviour), so the helper opts into
+  // minimumNodes=0 unless a test passes an explicit value. Tests for the
+  // real defaults must POST /api/sessions directly.
+  const res = await api
+    .post('/api/sessions')
+    .send({ minimumNodes: 0, ...body })
+    .expect(201);
   return {
+    session: res.body.session,
     id: res.body.session.id,
     code: res.body.session.code,
     joinToken: res.body.joinToken,

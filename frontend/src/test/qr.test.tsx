@@ -6,7 +6,7 @@ import type { SessionInfo } from '@qubro/shared';
 
 const session: SessionInfo = {
   id: 'sess1', code: 'QUBRO-12345', status: 'active', resourceMode: 'balanced',
-  modelName: 'model.glb', vertexCount: 3, transform: null,
+  modelName: 'model.glb', vertexCount: 3, transform: null, minimumNodes: 1, preparationSeconds: 45,
   expiresAt: new Date(Date.now() + 3600_000).toISOString(),
   createdAt: new Date().toISOString(),
 };

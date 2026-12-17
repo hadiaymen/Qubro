@@ -12,6 +12,15 @@ import { ThroughputChart, WorkloadChart, overallThroughput, workloadByNode } fro
 import { EmptyState, MonoPill, SectionPill, StatCard } from '../components/common/AppShell';
 import { Icon } from '../components/common/Icon';
 import { LiveBadge, SessionStatusBadge, StatusDot } from '../components/common/Status';
+import { WorkflowConfigControls, WorkflowStageRail } from '../components/workflow/WorkflowChrome';
+import {
+  PROCESSING_STAGES,
+  deriveProcessingProgress,
+  formatCountdown,
+  normalizeWorkflowSettings,
+  type ProcessingStageId,
+  type WorkflowSettings,
+} from '../lib/workflow';
 import { cn, formatBytes, formatNumber } from '../lib/utils';
 import {
   splitBatches, float32ToBase64, transformVertices, maxAbsDiff,
@@ -20,7 +29,8 @@ import {
 import { reconstructVertices, reconstructionKey, reconstructionReady } from '../lib/reconstruction';
 import type { ResourceMode, TaskPayload } from '@qubro/shared';
 
-const ModelViewer = lazy(() => import('../components/models/ModelViewer').then((m) => ({ default: m.ModelViewer })));
+const ReconstructionViewer = lazy(() => import('../components/models/ReconstructionViewer').then((m) => ({ default: m.ReconstructionViewer })));
+const TransformControls = lazy(() => import('../components/models/TransformControls').then((m) => ({ default: m.TransformControls })));
 const CompareViewer = lazy(() => import('../components/models/CompareViewer').then((m) => ({ default: m.CompareViewer })));
 
 const MODES: Array<{ value: ResourceMode; label: string }> = [
@@ -43,6 +53,12 @@ function useCountdown(targetIso: string | undefined): string {
   const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
   const ss = String(s % 60).padStart(2, '0');
   return `${hh}:${mm}:${ss}`;
+}
+
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => setTimeout(resolve, 0));
+  });
 }
 
 function transformSummary(t: ReturnType<typeof useQubro.getState>['transform']): string {
@@ -71,6 +87,12 @@ export function SessionPage() {
   const model = useQubro((s) => s.model);
   const transform = useQubro((s) => s.transform);
   const resourceMode = useQubro((s) => s.resourceMode);
+  const workflowSettings = useQubro((s) => s.workflowSettings);
+  const setWorkflowSettings = useQubro((s) => s.setWorkflowSettings);
+  const modelTransform = useQubro((s) => s.modelTransform);
+  const setModelTransform = useQubro((s) => s.setModelTransform);
+  const revealComplete = useQubro((s) => s.reconstructionRevealComplete);
+  const setRevealComplete = useQubro((s) => s.setReconstructionRevealComplete);
   const setResourceMode = useQubro((s) => s.setResourceMode);
   const taskPayloads = useQubro((s) => s.taskPayloads);
   const results = useQubro((s) => s.results);
@@ -83,6 +105,14 @@ export function SessionPage() {
   const [distributing, setDistributing] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
   const [reconstructing, setReconstructing] = useState(false);
+  const [localStage, setLocalStage] = useState<ProcessingStageId>('idle');
+  const [processingStartedAt, setProcessingStartedAt] = useState<number | null>(null);
+  const [processingNow, setProcessingNow] = useState(Date.now());
+  const [distributedTaskCount, setDistributedTaskCount] = useState(0);
+  const [createdTaskCount, setCreatedTaskCount] = useState(0);
+  const [workflowDraft, setWorkflowDraft] = useState<WorkflowSettings>(workflowSettings);
+  const [applyingWorkflow, setApplyingWorkflow] = useState(false);
+  const workflowDraftSessionRef = useRef<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   // Unknown ?tab= values used to render no panel at all; fall back to pairing.
   const rawTab = searchParams.get('tab') ?? 'pairing';
@@ -101,6 +131,8 @@ export function SessionPage() {
   const createNewSession = useMutation({
     mutationFn: () => api.createSession({
       resourceMode,
+      minimumNodes: workflowSettings.minimumNodes,
+      preparationSeconds: workflowSettings.preparationSeconds,
       ...(model ? { modelName: model.name, vertexCount: model.stats.vertices, transform } : {}),
     }),
     onSuccess: (res) => {
@@ -129,6 +161,41 @@ export function SessionPage() {
   const throughput = overallThroughput(tasks);
   const contributions = useMemo(() => workloadByNode(tasks, nodes), [tasks, nodes]);
 
+  const onlineNodes = nodes.filter((n) => n.status !== 'offline');
+  const onlineCount = onlineNodes.length;
+  const minimumNodes = current?.minimumNodes ?? workflowSettings.minimumNodes;
+  const preparationSeconds = current?.preparationSeconds ?? workflowSettings.preparationSeconds;
+  const minimumMet = onlineCount >= minimumNodes;
+  const collectedResultCount = tasks.filter((task) => results[task.id]).length;
+  const processingProgress = deriveProcessingProgress({
+    localStage,
+    tasks,
+    distributedTaskCount,
+    collectedResultCount,
+    reconstructionReady: Boolean(model?.transformedVertices),
+  });
+  const elapsedSeconds = processingStartedAt
+    ? Math.max(0, (processingNow - processingStartedAt) / 1000)
+    : 0;
+  const remainingSeconds = preparationSeconds - elapsedSeconds;
+
+  useEffect(() => {
+    if (!current || workflowDraftSessionRef.current === current.id) return;
+    workflowDraftSessionRef.current = current.id;
+    const config = normalizeWorkflowSettings({
+      minimumNodes: current.minimumNodes,
+      preparationSeconds: current.preparationSeconds,
+    });
+    setWorkflowDraft(config);
+    setWorkflowSettings(config);
+  }, [current, setWorkflowSettings]);
+
+  useEffect(() => {
+    if (!processingStartedAt || model?.transformedVertices) return;
+    const timer = setInterval(() => setProcessingNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [processingStartedAt, model?.transformedVertices]);
+
   // Ready only when every task has BOTH its result and the payload the host
   // sent. A fast node's result can arrive over Socket.IO before
   // startDistribution()'s POSTs resolve and the payloads are recorded;
@@ -153,8 +220,10 @@ export function SessionPage() {
     reconstructionAttemptRef.current = key;
     const modelAtStart = model;
     setReconstructing(true);
+    setLocalStage('validating');
     void (async () => {
       try {
+        await nextPaint();
         const out = await reconstructVertices(modelAtStart.vertices.length, tasks, taskPayloads, results);
         // Model swapped mid-reconstruction: don't stamp this run's output
         // onto the new model; clear the attempt so a later update retries.
@@ -164,74 +233,180 @@ export function SessionPage() {
         }
         const local = transformVertices(modelAtStart.vertices, transform);
         const maxDiff = maxAbsDiff(out, local);
+        setLocalStage('preparing');
+        await nextPaint();
+        useQubro.getState().setReconstructionRevealComplete(false);
         useQubro.getState().setTransformed(out, {
           maxDiff,
           withinTolerance: maxDiff <= FLOAT_TOLERANCE,
           checkedAt: new Date().toISOString(),
         });
         addActivity('task:completed', `Reconstructed ${formatNumber(modelAtStart.stats.vertices)} vertices; distributed-vs-local max diff ${maxDiff.toExponential(2)}`);
+        setLocalStage('complete');
+        setProcessingNow(Date.now());
+        // Reveal is Stage 4: move the host there once this run completes.
+        // A later manual tab choice is not overridden because this effect
+        // runs once per reconstruction key.
+        setTab('results');
       } catch (e) {
         // Missing payload/result or failed validation: fail loudly, never
         // present a zero-filled partial output as the reconstructed model.
         setError((e as Error).message);
+        setLocalStage('processing');
       } finally {
         setReconstructing(false);
       }
     })();
   }, [readyToReconstruct, tasks, taskPayloads, results, model, transform, addActivity]);
 
+  async function applyWorkflowConfig(): Promise<boolean> {
+    if (!id || !hostToken || !current) return false;
+    const config = normalizeWorkflowSettings(workflowDraft);
+    if (
+      config.minimumNodes === current.minimumNodes &&
+      config.preparationSeconds === current.preparationSeconds
+    ) {
+      setWorkflowSettings(config);
+      return true;
+    }
+    if (tasks.length > 0) {
+      setError('Workflow configuration is locked because distributed tasks already exist for this session.');
+      return false;
+    }
+    setApplyingWorkflow(true);
+    try {
+      const updated = await api.updateWorkflowConfig(id, config, hostToken);
+      setSession(updated, undefined, undefined, storedJoinUrl);
+      setWorkflowDraft(config);
+      setWorkflowSettings(config);
+      addActivity(
+        'session:workflow-updated',
+        `Workflow updated: ${config.minimumNodes} node minimum, ${config.preparationSeconds}s preparation target`,
+      );
+      setError(null);
+      return true;
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : (e as Error).message);
+      return false;
+    } finally {
+      setApplyingWorkflow(false);
+    }
+  }
+
   async function startDistribution() {
     if (!id || !model || !hostToken) {
       setError('Load a GLB model first (Model page), then start distribution from its session. (Host token required — create the session in this browser tab.)');
       return;
     }
-    const onlineNodes = nodes.filter((n) => n.status !== 'offline');
-    if (onlineNodes.length === 0) {
-      setError('No online nodes connected yet — scan the QR code with a phone first (offline nodes cannot take tasks). You can still run the local baseline from the Model page.');
+    if ((model.stats.unsupportedFeatures ?? []).length > 0) {
+      setError(`This GLB uses unsupported features: ${(model.stats.unsupportedFeatures ?? []).join('; ')}`);
       return;
     }
+    if (tasks.length > 0) {
+      setError('This session already has distributed tasks. Create a new workflow/session for another processing run so results cannot mix between runs.');
+      setTab(model.transformedVertices ? 'results' : 'live');
+      return;
+    }
+    // Apply any pairing-stage configuration edits before checking the gate.
+    if (!(await applyWorkflowConfig())) return;
+    const requiredNodes = normalizeWorkflowSettings(workflowDraft).minimumNodes;
+    const currentOnlineNodes = useQubro.getState().nodes.filter((n) => n.status !== 'offline');
+    if (currentOnlineNodes.length < requiredNodes) {
+      setError(
+        `Processing is locked: ${currentOnlineNodes.length} of ${requiredNodes} required node(s) are online. Connect ${requiredNodes - currentOnlineNodes.length} more real device(s) with the QR code.`,
+      );
+      setTab('pairing');
+      return;
+    }
+
     setError(null);
     setDistributing(true);
-    // Switch to Live immediately, not when the POSTs resolve: a fast run
-    // can finish (and the user move on to Results) while creation is still
-    // in flight, and the late completion must not yank them back to Live.
+    setProcessingStartedAt(Date.now());
+    setProcessingNow(Date.now());
+    setDistributedTaskCount(0);
+    setCreatedTaskCount(0);
+    setLocalStage('initializing');
+    reconstructionAttemptRef.current = null;
+    useQubro.getState().setTransformed(null, null);
+    useQubro.getState().setReconstructionRevealComplete(false);
+    // Switch to Live immediately so Stage 3 progress is visible while the
+    // real analysis, batching, distribution, and node execution happen.
     setTab('live');
     try {
+      await nextPaint();
+
+      setLocalStage('analyzing');
+      await nextPaint();
+      if (!model.geometryLayout.length || model.vertices.length !== model.stats.vertices * 3) {
+        throw new Error('Parsed geometry layout is incomplete; reload the GLB before processing.');
+      }
       const vertexCount = model.stats.vertices;
       // Batch size follows the mode this session was CREATED with: that is
-      // the per-node vertex cap the scheduler enforces for the session, so
-      // a larger selected mode must not produce batches no node may take.
-      // The resource-mode control applies to the next new session.
+      // the per-node vertex cap the scheduler enforces for the session.
       const limits = RESOURCE_LIMITS[current?.resourceMode ?? resourceMode];
       const batches = splitBatches(vertexCount, limits.maxVerticesInFlightPerNode);
-      // The backend creates ONE task per POST, so each batch is its own call.
-      const created = await Promise.all(
-        batches.map(async (b, i) => {
-          const payload: TaskPayload = {
-            taskId: `task-${Date.now()}-${i}`,
-            sessionId: id,
-            operation: 'vertex-transform',
-            vertexOffset: b.vertexOffset,
-            vertexCount: b.vertexCount,
-            transform,
-            data: float32ToBase64(model.vertices.subarray(b.vertexOffset * 3, (b.vertexOffset + b.vertexCount) * 3)),
-          };
+
+      setLocalStage('batching');
+      setDistributedTaskCount(batches.length);
+      await nextPaint();
+      const payloads: TaskPayload[] = [];
+      for (let i = 0; i < batches.length; i += 1) {
+        const b = batches[i];
+        payloads.push({
+          taskId: `task-${Date.now()}-${i}`,
+          sessionId: id,
+          operation: 'vertex-transform',
+          vertexOffset: b.vertexOffset,
+          vertexCount: b.vertexCount,
+          transform,
+          data: float32ToBase64(
+            model.vertices.subarray(b.vertexOffset * 3, (b.vertexOffset + b.vertexCount) * 3),
+          ),
+        });
+        // Yield periodically so the stage UI paints during real encoding
+        // of large models instead of blocking on one synchronous loop.
+        if (i % 4 === 3) await nextPaint();
+      }
+
+      setLocalStage('distributing');
+      await nextPaint();
+      let nextBatch = 0;
+      let createdCount = 0;
+      const createWorker = async () => {
+        while (nextBatch < batches.length) {
+          const i = nextBatch;
+          nextBatch += 1;
+          const b = batches[i];
+          const payload = payloads[i];
           const task = await api.createTask(
-            { sessionId: id, vertexOffset: b.vertexOffset, vertexCount: b.vertexCount, transform, data: payload.data },
+            {
+              sessionId: id,
+              vertexOffset: b.vertexOffset,
+              vertexCount: b.vertexCount,
+              transform,
+              data: payload.data,
+            },
             hostToken,
           );
-          return { task, payload: { ...payload, taskId: task.id } };
-        }),
+          // Record each task with its payload atomically. A fast node may
+          // return a result before later batches are created; reconstruction
+          // still waits for every task and payload.
+          setTasksAndPayloads([task], { [task.id]: { ...payload, taskId: task.id } });
+          createdCount += 1;
+          setCreatedTaskCount(createdCount);
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(4, batches.length) }, () => createWorker()),
       );
-      const byId: Record<string, TaskPayload> = {};
-      for (const c of created) byId[c.task.id] = c.payload;
-      // One atomic store update: a result may already have arrived over
-      // Socket.IO while these POSTs were in flight, and no render may ever
-      // observe the tasks without their payloads (reconstruction race).
-      setTasksAndPayloads(created.map((c) => c.task), byId);
-      addActivity('task:assigned', `Distributed ${created.length} batches (${formatNumber(vertexCount)} vertices) to ${onlineNodes.length} online node(s)`);
+      setLocalStage('processing');
+      addActivity(
+        'task:assigned',
+        `Distributed ${batches.length} batches (${formatNumber(vertexCount)} vertices) to ${currentOnlineNodes.length} online node(s)`,
+      );
     } catch (e) {
       setError(e instanceof ApiError ? e.message : (e as Error).message);
+      setLocalStage(tasks.length ? 'processing' : 'idle');
     } finally {
       setDistributing(false);
     }
@@ -327,11 +502,29 @@ export function SessionPage() {
     </div>
   );
 
+  const startDisabled =
+    distributing || applyingWorkflow || !model || !hostToken || tasks.length > 0 || !minimumMet;
   const startButton = (
-    <Button onClick={() => void startDistribution()} disabled={distributing || !model}>
-      <Icon name="play_arrow" className="text-[18px]" /> {distributing ? 'Distributing…' : 'Start processing'}
+    <Button onClick={() => void startDistribution()} disabled={startDisabled}>
+      <Icon name="play_arrow" className="text-[18px]" />{' '}
+      {distributing
+        ? 'Processing…'
+        : tasks.length > 0
+          ? model?.transformedVertices
+            ? 'Processing complete'
+            : 'Processing started'
+          : minimumMet
+            ? 'Start Processing'
+            : `Waiting for ${minimumNodes - onlineCount} more node(s)`}
     </Button>
   );
+  const workflowStage: 1 | 2 | 3 | 4 | 5 = model?.transformedVertices
+    ? revealComplete
+      ? 5
+      : 4
+    : tasks.length > 0 || distributing
+      ? 3
+      : 2;
 
   return (
     <div className="flex flex-col gap-gutter-lg">
@@ -343,6 +536,8 @@ export function SessionPage() {
           <Link to="/dashboard/model" className="underline">GLB Workspace</Link> first — distribution needs vertices to split into batches.
         </Alert>
       )}
+
+      <WorkflowStageRail current={workflowStage} />
 
       {/* Session sub-view switcher (sidebar glyphs land here via ?tab=) */}
       <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
@@ -367,7 +562,7 @@ export function SessionPage() {
         <TabsContent value="pairing" className="grid grid-cols-1 items-stretch gap-gutter-lg lg:grid-cols-12">
           <section className="flex flex-col items-center justify-center gap-gutter-lg rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-7">
             <div className="flex flex-col items-center gap-gutter-sm text-center">
-              <SectionPill>Connect a Device</SectionPill>
+              <SectionPill>Stage 2 · Device Connection</SectionPill>
               <h2 className="font-headline text-headline-lg text-on-surface">Scan to join this session</h2>
               <p className="max-w-md font-body text-body-md text-on-surface-variant">
                 Scan the QR code using your smartphone to join this computing session.
@@ -428,20 +623,95 @@ export function SessionPage() {
                   </a>
                 )}
               </div>
+              <div
+                data-testid="minimum-node-status"
+                className="rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md"
+                role="status"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+                  <span className="font-title text-title-sm text-on-surface">
+                    {minimumMet ? 'Required devices connected' : 'Waiting for required devices'}
+                  </span>
+                  <span className="font-mono text-mono-md tabular-nums text-on-surface">
+                    {onlineCount} / {minimumNodes} online
+                  </span>
+                </div>
+                <Progress
+                  value={minimumNodes ? Math.min(100, (onlineCount / minimumNodes) * 100) : 100}
+                  className="mt-gutter-sm"
+                  aria-label="Minimum node requirement progress"
+                />
+                <p className="mt-gutter-sm font-body text-body-sm text-on-surface-variant">
+                  {minimumMet
+                    ? 'The minimum is met. Start Processing is unlocked; additional real devices may still join.'
+                    : `Processing cannot start until ${minimumNodes - onlineCount} more real device(s) connect and report online.`}
+                </p>
+              </div>
+              <div className="flex flex-col gap-gutter-sm">
+                <span className="font-label text-label-sm uppercase text-on-surface-variant">Connected devices</span>
+                {nodes.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-outline-variant bg-surface-container-low p-gutter-md font-body text-body-sm text-on-surface-variant">
+                    No devices yet. Scan the QR code with a smartphone; fake devices are never shown.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-outline-variant rounded-lg border border-outline-variant bg-surface-container-low px-3">
+                    {nodes.map((node) => (
+                      <li key={node.id} className="flex flex-wrap items-center justify-between gap-gutter-sm py-2.5">
+                        <span className="min-w-0">
+                          <span className="block truncate font-title text-title-sm text-on-surface">{node.deviceLabel}</span>
+                          <span className="block truncate font-mono text-mono-sm text-on-surface-variant">
+                            {node.deviceInfo?.browser ?? 'Browser unknown'}
+                            {node.deviceInfo?.browserVersion ? ` ${node.deviceInfo.browserVersion}` : ''} ·{' '}
+                            {node.capabilities.hardwareConcurrency ?? 'unknown'} cores ·{' '}
+                            {node.capabilities.webWorker ? 'Web Worker ready' : 'Web Worker unavailable'}
+                          </span>
+                        </span>
+                        <span className="font-mono text-mono-sm uppercase text-on-surface">
+                          {node.status === 'offline' ? 'Disconnected' : node.status === 'busy' ? 'Processing' : 'Available'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
               <p className="flex items-start gap-gutter-sm font-body text-body-sm text-on-surface-variant">
                 <Icon name="shield" className="mt-0.5 shrink-0 text-[16px]" />
                 Join tokens are hashed before storage and expire automatically. Revoking disconnects all nodes and invalidates the join link immediately.
               </p>
             </div>
-            <div className="flex flex-col gap-gutter-sm">
-              <Button variant="outline" className="w-full" onClick={() => { void tasksQuery.refetch(); void nodesQuery.refetch(); }}>
-                <Icon name="refresh" className="text-[18px]" /> Refresh state
-              </Button>
+            <div className="flex flex-col gap-gutter-md">
+              <WorkflowConfigControls
+                value={workflowDraft}
+                onChange={setWorkflowDraft}
+                disabled={tasks.length > 0 || applyingWorkflow || distributing}
+                compact
+              />
+              <div className="flex flex-wrap gap-gutter-sm">
+                <Button
+                  variant="secondary"
+                  className="flex-1"
+                  onClick={() => void applyWorkflowConfig()}
+                  disabled={tasks.length > 0 || applyingWorkflow || !hostToken}
+                >
+                  {applyingWorkflow ? 'Applying…' : 'Apply workflow settings'}
+                </Button>
+                <Button variant="outline" className="flex-1" onClick={() => { void tasksQuery.refetch(); void nodesQuery.refetch(); }}>
+                  <Icon name="refresh" className="text-[18px]" /> Refresh state
+                </Button>
+              </div>
+              {startButton}
               <p className="font-body text-body-sm text-on-surface-variant">
-                Copy Link, New Session and End Session are in the QR panel. Preview Mobile opens the same joining URL in a new tab.
+                {tasks.length > 0
+                  ? 'Workflow settings are locked because tasks already exist. Create a new workflow for another run.'
+                  : minimumMet
+                    ? 'Minimum node requirement met. Processing will analyze, batch, distribute, execute, collect, and validate real work.'
+                    : `Start Processing unlocks at ${minimumNodes} online node(s). Copy Link, New Session and End Session are in the QR panel.`}
               </p>
             </div>
           </aside>
+          <section aria-label="Stage 2 connected node details" className="lg:col-span-12">
+            <NodeList nodes={nodes} tasks={tasks} onDisconnect={(node) => void disconnectNode(node.id, node.deviceLabel)} />
+          </section>
         </TabsContent>
 
         {/* Node management */}
@@ -495,6 +765,74 @@ export function SessionPage() {
 
         {/* Live computation */}
         <TabsContent value="live" className="flex flex-col gap-gutter-md">
+          <section aria-label="Stage 3 processing progress" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
+            <div className="flex flex-wrap items-start justify-between gap-gutter-md">
+              <div className="flex flex-col gap-gutter-xs">
+                <SectionPill>Stage 3 · Processing</SectionPill>
+                <h2 className="font-headline text-headline-md text-on-surface" role="status">
+                  {processingProgress.label}
+                </h2>
+                <p className="max-w-2xl font-body text-body-sm text-on-surface-variant">{processingProgress.detail}</p>
+              </div>
+              <div className="grid grid-cols-3 gap-gutter-sm text-center">
+                <div className="rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2.5">
+                  <span className="block font-label text-label-sm uppercase text-on-surface-variant">Target</span>
+                  <span className="font-mono text-mono-md tabular-nums text-on-surface">{formatCountdown(preparationSeconds)}</span>
+                </div>
+                <div className="rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2.5">
+                  <span className="block font-label text-label-sm uppercase text-on-surface-variant">Elapsed</span>
+                  <span className="font-mono text-mono-md tabular-nums text-on-surface">{formatCountdown(elapsedSeconds)}</span>
+                </div>
+                <div className="rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2.5">
+                  <span className="block font-label text-label-sm uppercase text-on-surface-variant">
+                    {model?.transformedVertices ? 'Result' : remainingSeconds >= 0 ? 'Remaining' : 'Overtime'}
+                  </span>
+                  <span className="font-mono text-mono-md tabular-nums text-on-surface">
+                    {model?.transformedVertices
+                      ? elapsedSeconds <= preparationSeconds
+                        ? 'Finished early'
+                        : 'Complete'
+                      : formatCountdown(remainingSeconds)}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="mt-gutter-md flex flex-wrap items-center justify-between gap-gutter-sm">
+              <span className="font-label text-label-sm uppercase text-on-surface-variant">Actual work progress</span>
+              <span className="font-mono text-mono-md tabular-nums text-on-surface">{processingProgress.percent}%</span>
+            </div>
+            <Progress value={processingProgress.percent} aria-label="Actual processing progress" />
+            <ol className="mt-gutter-md grid grid-cols-2 gap-gutter-sm md:grid-cols-4" aria-label="Preparation stages">
+              {PROCESSING_STAGES.map((stage, index) => {
+                const complete = processingProgress.stage === 'complete' || index < processingProgress.stageIndex;
+                const active = stage.id === processingProgress.stage;
+                return (
+                  <li
+                    key={stage.id}
+                    aria-current={active ? 'step' : undefined}
+                    className={cn(
+                      'flex items-center gap-gutter-sm rounded-lg border px-3 py-2.5 font-body text-body-sm',
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : complete
+                          ? 'border-outline-variant bg-surface-container-low text-on-surface'
+                          : 'border-outline-variant bg-surface-container text-on-surface-variant',
+                    )}
+                  >
+                    <Icon name={complete ? 'check_circle' : active ? 'progress_activity' : 'radio_button_unchecked'} className={cn('shrink-0 text-[17px]', active && 'animate-spin')} />
+                    <span>{stage.label}</span>
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="mt-gutter-md font-body text-body-sm text-on-surface-variant">
+              The countdown is a preparation target, not a completion trigger. If validated work finishes early, reconstruction begins early; if it takes longer, QUBRO keeps processing and shows overtime. A disconnected node&apos;s unfinished tasks are requeued by the backend.
+              {distributedTaskCount > 0 && (
+                <> Created <span className="font-mono text-mono-sm">{createdTaskCount} / {distributedTaskCount}</span> task batches.</>
+              )}
+            </p>
+          </section>
+
           <section className="grid grid-cols-2 gap-gutter-md lg:grid-cols-5" aria-label="Task totals">
             <StatCard label="Total Tasks" value={formatNumber(tasks.length)} />
             <StatCard label="Completed" value={formatNumber(completed)} />
@@ -599,14 +937,12 @@ export function SessionPage() {
           </div>
 
           {model && model.transformedVertices && (
-            <section aria-label="Reconstructed output" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
-              <SectionPill>Reconstructed Output</SectionPill>
-              <div className="mt-gutter-md">
-                <Suspense fallback={<p className="font-body text-body-sm text-on-surface-variant">Loading viewer…</p>}>
-                  <ModelViewer url={model.objectUrl} transformedVertices={model.transformedVertices} showTransformed height={300} />
-                </Suspense>
-              </div>
-            </section>
+            <Alert tone="info">
+              Reconstruction is ready. Open Results for the top-to-bottom reveal and interactive 3D viewer.
+              <Button variant="secondary" size="sm" className="ml-gutter-sm" onClick={() => setTab('results')}>
+                Open reconstruction
+              </Button>
+            </Alert>
           )}
         </TabsContent>
 
@@ -619,7 +955,7 @@ export function SessionPage() {
               body={
                 tasks.length
                   ? `Processing is ${progress}% complete (${completed}/${tasks.length} tasks). Results, validation checks and the before/after comparison appear here once every batch returns.`
-                  : 'Start processing with at least one connected node — validated results and the before/after comparison will appear here.'
+                  : `Connect ${minimumNodes} required node(s), then start processing — the reconstruction reveal and interactive 3D viewer will appear here.`
               }
               action={<Button onClick={() => setTab(tasks.length ? 'live' : 'pairing')}>{tasks.length ? 'Watch live processing' : 'Show QR code'}</Button>}
             />
@@ -638,14 +974,46 @@ export function SessionPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-gutter-sm">
-                  <Button variant="secondary" asChild>
-                    <Link to="/dashboard/model">Inspect Output</Link>
-                  </Button>
                   <Button onClick={downloadTransformed}>
                     <Icon name="download" className="text-[18px]" /> Download Vertices (.bin)
                   </Button>
                 </div>
               </header>
+
+              <div className="grid grid-cols-1 items-stretch gap-gutter-lg lg:grid-cols-12">
+                <section
+                  aria-label={revealComplete ? 'Interactive 3D viewer' : 'Reconstruction reveal'}
+                  className="flex flex-col gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-8"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+                    <SectionPill>{revealComplete ? 'Stage 5 · Interactive 3D Viewer' : 'Stage 4 · Reconstruction'}</SectionPill>
+                    <MonoPill>{revealComplete ? 'Orbit · Zoom · Pan enabled' : 'Revealing top to bottom'}</MonoPill>
+                  </div>
+                  <Suspense fallback={<p className="font-body text-body-sm text-on-surface-variant">Preparing reconstruction viewer…</p>}>
+                    <ReconstructionViewer
+                      scene={model.scene}
+                      geometryLayout={model.geometryLayout}
+                      transformedVertices={model.transformedVertices}
+                      transform={transform}
+                      modelTransform={modelTransform}
+                      revealKey={`${current.id}:${comparison?.checkedAt ?? tasks.map((task) => task.id).join(',')}`}
+                      onRevealComplete={() => setRevealComplete(true)}
+                      height={520}
+                    />
+                  </Suspense>
+                  <p className="font-body text-body-sm text-on-surface-variant">
+                    Actual processed geometry is revealed with a Three.js clipping plane. Materials, textures, UVs, indices, hierarchy, and scene structure are preserved; orbit, zoom, and pan unlock after the reveal without reloading the model.
+                  </p>
+                </section>
+                <aside aria-label="Transformation controls" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-4">
+                  <SectionPill>Transformation Controls</SectionPill>
+                  <div className="mt-gutter-md">
+                    <Suspense fallback={<p className="font-body text-body-sm text-on-surface-variant">Loading controls…</p>}>
+                      <TransformControls value={modelTransform} onChange={setModelTransform} disabled={!revealComplete} />
+                    </Suspense>
+                  </div>
+                </aside>
+              </div>
 
               <div className="grid grid-cols-1 gap-gutter-lg lg:grid-cols-12">
                 <section className="flex flex-col justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-5">
@@ -676,7 +1044,7 @@ export function SessionPage() {
                   <SectionPill>Node Contribution</SectionPill>
                   <div className="flex flex-col gap-gutter-sm">
                     {contributions.length === 0 ? (
-                      <p className="font-body text-body-sm text-on-surface-variant">No per-node completions recorded yet (this output may be from the local baseline).</p>
+                      <p className="font-body text-body-sm text-on-surface-variant">No per-node completions recorded yet.</p>
                     ) : (
                       contributions.map((c) => {
                         const share = completed ? ((c.tasks / completed) * 100).toFixed(1) : '0.0';
@@ -718,6 +1086,7 @@ export function SessionPage() {
                 </section>
               </div>
 
+              {revealComplete && (
               <section aria-label="3D geometry comparison" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
                 <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                   <SectionPill>Original vs Transformed</SectionPill>
@@ -738,13 +1107,11 @@ export function SessionPage() {
                     <Icon name="download" className="text-[18px]" /> Download transformed vertices (.bin)
                   </Button>
                   <Button variant="outline" asChild>
-                    <Link to="/dashboard/model"><Icon name="view_in_ar" className="text-[18px]" /> View in 3D</Link>
-                  </Button>
-                  <Button variant="outline" asChild>
                     <Link to="/dashboard">Go to dashboard to start a new session</Link>
                   </Button>
                 </div>
               </section>
+              )}
             </>
           )}
         </TabsContent>

@@ -15,6 +15,7 @@ import {
   joinSessionSchema,
   nodeActionSchema,
   submitResultSchema,
+  updateWorkflowSchema,
   validateBody,
 } from '../middleware/validation.js';
 
@@ -41,6 +42,13 @@ export function createRoutes(prisma: PrismaClient, c: Controllers): Router {
     sessionRateLimit,
     requireSessionToken(prisma),
     wrap(c.getSession),
+  );
+  router.patch(
+    '/sessions/:id/workflow',
+    sessionRateLimit,
+    validateBody(updateWorkflowSchema),
+    requireHostToken(prisma),
+    wrap(c.updateWorkflow),
   );
   router.post(
     '/sessions/:id/join',

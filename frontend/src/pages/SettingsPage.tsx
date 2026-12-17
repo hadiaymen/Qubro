@@ -7,6 +7,7 @@ import { Button } from '../components/ui/button';
 import { Alert, Label, Separator, Switch } from '../components/ui/primitives';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select-slider';
 import { MonoPill, SectionPill } from '../components/common/AppShell';
+import { WorkflowConfigControls } from '../components/workflow/WorkflowChrome';
 import { Icon } from '../components/common/Icon';
 import { cn, formatNumber } from '../lib/utils';
 
@@ -33,6 +34,11 @@ export function SettingsPage() {
   const setSession = useQubro((s) => s.setSession);
   const addActivity = useQubro((s) => s.addActivity);
   const socketStatus = useQubro((s) => s.socketStatus);
+  const workflowSettings = useQubro((s) => s.workflowSettings);
+  const setWorkflowSettings = useQubro((s) => s.setWorkflowSettings);
+  const tasks = useQubro((s) => s.tasks);
+  const [applyingWorkflow, setApplyingWorkflow] = useState(false);
+  const [workflowMessage, setWorkflowMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const limits = RESOURCE_LIMITS[resourceMode];
 
@@ -45,6 +51,25 @@ export function SettingsPage() {
       setSession(null, null);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : (e as Error).message);
+    }
+  }
+
+  async function applyWorkflowToSession() {
+    if (!session || !hostToken || tasks.length > 0) return;
+    setApplyingWorkflow(true);
+    setWorkflowMessage(null);
+    try {
+      const updated = await api.updateWorkflowConfig(session.id, workflowSettings, hostToken);
+      setSession(updated, undefined, undefined, useQubro.getState().joinUrl);
+      addActivity(
+        'session:workflow-updated',
+        `Workflow updated from settings: ${updated.minimumNodes} node minimum, ${updated.preparationSeconds}s preparation target`,
+      );
+      setWorkflowMessage(`Applied to session ${updated.code}.`);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : (e as Error).message);
+    } finally {
+      setApplyingWorkflow(false);
     }
   }
 
@@ -162,7 +187,7 @@ export function SettingsPage() {
               ['Heartbeat interval', '15s'],
               ['WebSocket status', socketStatus],
               ['Default session TTL', '2 hours'],
-              ['Current session', session ? `${session.code} · expires ${new Date(session.expiresAt).toLocaleString()}` : 'None in this browser'],
+              ['Current session', session ? `${session.code} · ${session.minimumNodes} node minimum · ${session.preparationSeconds}s preparation · expires ${new Date(session.expiresAt).toLocaleString()}` : 'None in this browser'],
               ['Duplicate registration', 'One per device fingerprint + token'],
             ])}
             <p className="flex items-start gap-gutter-sm font-body text-body-sm text-on-surface-variant">
@@ -202,6 +227,42 @@ export function SettingsPage() {
         </div>
       </section>
 
+      <section aria-label="Workflow defaults" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
+        <div className="mb-gutter-md flex flex-wrap items-start justify-between gap-gutter-sm">
+          <div>
+            <SectionPill>Workflow Defaults</SectionPill>
+            <p className="mt-gutter-sm font-body text-body-sm text-on-surface-variant">
+              Defaults for the next CREATE. Minimum nodes gate processing; preparation seconds are the target window for real analysis, batching, distribution, node execution, collection, and validation.
+            </p>
+          </div>
+          <MonoPill>{workflowSettings.minimumNodes} node minimum · {workflowSettings.preparationSeconds}s</MonoPill>
+        </div>
+        <WorkflowConfigControls
+          value={workflowSettings}
+          onChange={(value) => {
+            setWorkflowSettings(value);
+            setWorkflowMessage(null);
+          }}
+        />
+        <div className="mt-gutter-md flex flex-wrap items-center gap-gutter-sm">
+          <Button
+            variant="secondary"
+            onClick={() => void applyWorkflowToSession()}
+            disabled={!session || !hostToken || tasks.length > 0 || applyingWorkflow}
+          >
+            {applyingWorkflow ? 'Applying…' : 'Apply to current session'}
+          </Button>
+          <p className="font-body text-body-sm text-on-surface-variant">
+            {workflowMessage ??
+              (!session
+                ? 'No current session; these defaults will be stored when you click CREATE.'
+                : tasks.length > 0
+                  ? 'Current session is locked because distributed tasks already exist.'
+                  : `Can be applied to session ${session.code} before processing starts.`)}
+          </p>
+        </div>
+      </section>
+
       {/* Upload constraints, same panel language */}
       <section aria-label="Upload constraints" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
         <SectionPill>Uploads</SectionPill>
@@ -215,7 +276,7 @@ export function SettingsPage() {
         </div>
         <Separator className="my-gutter-lg" />
         <p className="font-body text-body-sm text-on-surface-variant">
-          Changes apply immediately in this browser. There is no server-side settings endpoint, so nothing here pretends to save remotely.
+          Resource/display changes apply in this browser. Workflow defaults are stored with a backend session on CREATE, or applied to the current session with the button above.
         </p>
       </section>
     </div>

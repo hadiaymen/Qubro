@@ -1,4 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
+import {
+  MAX_MINIMUM_NODES,
+  MAX_PREPARATION_SECONDS,
+  MIN_MINIMUM_NODES,
+  MIN_PREPARATION_SECONDS,
+} from '@qubro/shared';
 import { z } from 'zod';
 import { ApiError } from './errors.js';
 
@@ -57,12 +63,36 @@ export const capabilitiesSchema = z.object({
   online: z.boolean(),
 });
 
+/**
+ * SPEC-V5 workflow config. minimumNodes 0 is the legacy queue-before-join
+ * opt-out (the host UI offers 1..MAX); preparationSeconds is the
+ * preparation-stage budget. Ranges live in @qubro/shared.
+ */
+const minimumNodesSchema = z.number().int().min(MIN_MINIMUM_NODES).max(MAX_MINIMUM_NODES);
+const preparationSecondsSchema = z
+  .number()
+  .int()
+  .min(MIN_PREPARATION_SECONDS)
+  .max(MAX_PREPARATION_SECONDS);
+
 export const createSessionSchema = z.object({
   resourceMode: z.enum(['low', 'balanced', 'high']).optional(),
   modelName: z.string().min(1).max(200).optional(),
   vertexCount: z.number().int().min(0).max(10_000_000).optional(),
   transform: transformDescriptorSchema.optional(),
+  minimumNodes: minimumNodesSchema.optional(),
+  preparationSeconds: preparationSecondsSchema.optional(),
 });
+
+/** PATCH /api/sessions/:id/workflow — at least one field must be present. */
+export const updateWorkflowSchema = z
+  .object({
+    minimumNodes: minimumNodesSchema.optional(),
+    preparationSeconds: preparationSecondsSchema.optional(),
+  })
+  .refine((d) => d.minimumNodes !== undefined || d.preparationSeconds !== undefined, {
+    message: 'provide minimumNodes and/or preparationSeconds',
+  });
 
 export const joinSessionSchema = z.object({
   joinToken: z.string().min(10).max(200),

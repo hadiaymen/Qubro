@@ -1,7 +1,13 @@
 import { create } from 'zustand';
 import type { NodeInfo, ResourceMode, SessionInfo, TaskInfo, TaskPayload, TaskResult, TransformDescriptor } from '@qubro/shared';
+import type { Group } from 'three';
 import type { SocketStatus } from '../services/socket';
-import type { ModelStats } from '../utils/glb';
+import type { GeometryLayoutEntry, ModelStats } from '../utils/glb';
+import {
+  DEFAULT_WORKFLOW_SETTINGS,
+  normalizeWorkflowSettings,
+  type WorkflowSettings,
+} from '../lib/workflow';
 
 export interface ActivityItem {
   id: string;
@@ -16,13 +22,32 @@ export interface ModelState {
   stats: ModelStats;
   /** Packed vertex positions (x,y,z) extracted from the GLB. */
   vertices: Float32Array;
-  /** Object URL of the uploaded GLB, for the R3F preview. */
+  /** Parsed GLB scene, held internally until reconstruction is ready. */
+  scene: Group;
+  /** Mesh vertex ranges/matrix layout used to write results back safely. */
+  geometryLayout: GeometryLayoutEntry[];
+  /** Object URL of the uploaded GLB, retained for download/debug tooling. */
   objectUrl: string;
   /** Transformed vertices after a completed run (distributed or local). */
   transformedVertices: Float32Array | null;
   /** Comparison of distributed vs local execution, when both exist. */
   comparison: { maxDiff: number; withinTolerance: boolean; checkedAt: string } | null;
 }
+
+export interface ModelTransform {
+  scale: { x: number; y: number; z: number };
+  /** Degrees in UI/state; converted to radians at the Three.js boundary. */
+  rotation: { x: number; y: number; z: number };
+  position: { x: number; y: number; z: number };
+  uniformScale: boolean;
+}
+
+export const DEFAULT_MODEL_TRANSFORM: ModelTransform = {
+  scale: { x: 1, y: 1, z: 1 },
+  rotation: { x: 0, y: 0, z: 0 },
+  position: { x: 0, y: 0, z: 0 },
+  uniformScale: false,
+};
 
 export interface QubroState {
   socketStatus: SocketStatus;
@@ -43,6 +68,9 @@ export interface QubroState {
   /** Validated node results, keyed by taskId. */
   results: Record<string, TaskResult>;
   transform: TransformDescriptor;
+  workflowSettings: WorkflowSettings;
+  modelTransform: ModelTransform;
+  reconstructionRevealComplete: boolean;
   resourceMode: ResourceMode;
   settings: { autoRequeue: boolean; showCompletedTasks: boolean };
   setSocketStatus: (s: SocketStatus) => void;
@@ -66,6 +94,10 @@ export interface QubroState {
   setTasksAndPayloads: (t: TaskInfo[], p: Record<string, TaskPayload>) => void;
   addResult: (r: TaskResult) => void;
   setTransform: (t: TransformDescriptor) => void;
+  setWorkflowSettings: (p: Partial<WorkflowSettings>) => void;
+  setModelTransform: (t: ModelTransform) => void;
+  resetModelTransform: () => void;
+  setReconstructionRevealComplete: (complete: boolean) => void;
   setResourceMode: (m: ResourceMode) => void;
   setSettings: (p: Partial<QubroState['settings']>) => void;
   setTransformed: (v: Float32Array | null, comparison?: QubroState['model'] extends infer M ? (M extends { comparison: infer C } ? C : never) : never) => void;
@@ -108,6 +140,9 @@ export const useQubro = create<QubroState>()((set) => ({
   taskPayloads: {},
   results: {},
   transform: { type: 'scale', scale: [1.5, 1.5, 1.5] },
+  workflowSettings: { ...DEFAULT_WORKFLOW_SETTINGS },
+  modelTransform: structuredClone(DEFAULT_MODEL_TRANSFORM),
+  reconstructionRevealComplete: false,
   resourceMode: 'balanced',
   settings: { autoRequeue: true, showCompletedTasks: true },
   setSocketStatus: (socketStatus) => set({ socketStatus }),
@@ -130,6 +165,8 @@ export const useQubro = create<QubroState>()((set) => ({
           taskPayloads: {},
           results: {},
           model: s.model ? { ...s.model, transformedVertices: null, comparison: null } : null,
+          modelTransform: structuredClone(DEFAULT_MODEL_TRANSFORM),
+          reconstructionRevealComplete: false,
         };
       }
       // Tokens not passed in are preserved (e.g. refetching session data).
@@ -155,6 +192,8 @@ export const useQubro = create<QubroState>()((set) => ({
         taskPayloads: {},
         results: {},
         model: s.model ? { ...s.model, transformedVertices: null, comparison: null } : null,
+        modelTransform: structuredClone(DEFAULT_MODEL_TRANSFORM),
+        reconstructionRevealComplete: false,
       };
     }),
   setNodes: (nodes) => set({ nodes }),
@@ -180,7 +219,12 @@ export const useQubro = create<QubroState>()((set) => ({
       ].slice(0, 100),
     })),
   clearActivity: () => set({ activity: [] }),
-  setModel: (model) => set({ model }),
+  setModel: (model) =>
+    set({
+      model,
+      modelTransform: structuredClone(DEFAULT_MODEL_TRANSFORM),
+      reconstructionRevealComplete: false,
+    }),
   setTaskPayloads: (taskPayloads) => set({ taskPayloads }),
   setTasksAndPayloads: (tasks, taskPayloads) =>
     set((s) => {
@@ -202,12 +246,21 @@ export const useQubro = create<QubroState>()((set) => ({
     }),
   addResult: (result) => set((s) => ({ results: { ...s.results, [result.taskId]: result } })),
   setTransform: (transform) => set({ transform }),
+  setWorkflowSettings: (p) =>
+    set((s) => ({ workflowSettings: normalizeWorkflowSettings({ ...s.workflowSettings, ...p }) })),
+  setModelTransform: (modelTransform) => set({ modelTransform }),
+  resetModelTransform: () => set({ modelTransform: structuredClone(DEFAULT_MODEL_TRANSFORM) }),
+  setReconstructionRevealComplete: (reconstructionRevealComplete) =>
+    set({ reconstructionRevealComplete }),
   setResourceMode: (resourceMode) => set({ resourceMode }),
   setSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
   setTransformed: (transformedVertices, comparison) =>
     set((s) =>
       s.model
-        ? { model: { ...s.model, transformedVertices, comparison: comparison ?? s.model.comparison } }
+        ? {
+            model: { ...s.model, transformedVertices, comparison: comparison ?? s.model.comparison },
+            reconstructionRevealComplete: transformedVertices ? s.reconstructionRevealComplete : false,
+          }
         : s,
     ),
   resetSession: () => {

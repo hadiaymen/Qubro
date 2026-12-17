@@ -49,17 +49,21 @@ model User {
 }
 
 model Session {
-  id            String        @id @default(cuid())
-  code          String        @unique // e.g. QUBRO-82941
-  joinTokenHash String        @unique
-  hostTokenHash String
-  status        SessionStatus @default(active)
-  resourceMode  ResourceMode  @default(balanced)
-  modelName     String?
-  vertexCount   Int           @default(0)
-  transform     Json?
-  expiresAt     DateTime
-  createdAt     DateTime      @default(now())
+  id                 String        @id @default(cuid())
+  code               String        @unique // e.g. QUBRO-82941
+  joinTokenHash      String        @unique
+  hostTokenHash      String
+  status             SessionStatus @default(active)
+  resourceMode       ResourceMode  @default(balanced)
+  modelName          String?
+  vertexCount        Int           @default(0)
+  transform          Json?
+  // SPEC-V5 workflow config: connected nodes required before the first
+  // task (0 = legacy queue-before-join) + preparation-stage budget.
+  minimumNodes       Int           @default(1)
+  preparationSeconds Int           @default(45)
+  expiresAt          DateTime
+  createdAt          DateTime      @default(now())
 
   nodes        Node[]
   tasks        Task[]
@@ -82,7 +86,7 @@ model Node {
   tasksFailed       Int        @default(0)
   joinedAt          DateTime   @default(now())
 
-  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session Session      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   tasks   Task[]
   results TaskResult[]
 
@@ -93,25 +97,25 @@ model Node {
 }
 
 model Task {
-  id             String     @id @default(cuid())
-  sessionId      String
-  nodeId         String?
-  operation      String     @default("vertex-transform")
-  vertexOffset   Int
-  vertexCount    Int
-  payload        Json
-  status         TaskStatus @default(pending)
-  retryCount     Int        @default(0)
-  failedNodeIds  Json       @default("[]")
-  deadline       DateTime?
-  lastError      String?
-  assignedAt     DateTime?
-  startedAt      DateTime?
-  createdAt      DateTime   @default(now())
-  completedAt    DateTime?
+  id            String     @id @default(cuid())
+  sessionId     String
+  nodeId        String?
+  operation     String     @default("vertex-transform")
+  vertexOffset  Int
+  vertexCount   Int
+  payload       Json
+  status        TaskStatus @default(pending)
+  retryCount    Int        @default(0)
+  failedNodeIds Json       @default("[]")
+  deadline      DateTime?
+  lastError     String?
+  assignedAt    DateTime?
+  startedAt     DateTime?
+  createdAt     DateTime   @default(now())
+  completedAt   DateTime?
 
-  session Session    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  node    Node?      @relation(fields: [nodeId], references: [id], onDelete: SetNull)
+  session Session     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  node    Node?       @relation(fields: [nodeId], references: [id], onDelete: SetNull)
   result  TaskResult?
 
   @@index([sessionId, status])

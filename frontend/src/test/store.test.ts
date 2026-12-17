@@ -23,7 +23,7 @@ const task = (id: string, status: TaskInfo['status']): TaskInfo => ({
 
 describe('Zustand store transitions', () => {
   beforeEach(() => {
-    useQubro.setState({ nodes: [], tasks: [], activity: [], session: null, sessionId: null, joinToken: null, joinUrl: null, hostToken: null, results: {}, taskPayloads: {} });
+    useQubro.setState({ nodes: [], tasks: [], activity: [], session: null, sessionId: null, joinToken: null, joinUrl: null, hostToken: null, results: {}, taskPayloads: {}, workflowSettings: { minimumNodes: 1, preparationSeconds: 45 }, modelTransform: { scale: { x: 1, y: 1, z: 1 }, rotation: { x: 0, y: 0, z: 0 }, position: { x: 0, y: 0, z: 0 }, uniformScale: false }, reconstructionRevealComplete: false });
   });
 
   it('upserts nodes without duplicates', () => {
@@ -109,5 +109,30 @@ describe('Zustand store transitions', () => {
   it('resource mode changes are stored', () => {
     useQubro.getState().setResourceMode('high');
     expect(useQubro.getState().resourceMode).toBe('high');
+  });
+});
+
+
+describe('QUBRO v5 workflow store state', () => {
+  it('normalizes workflow settings and resets model transform', () => {
+    const s = useQubro.getState();
+    s.setWorkflowSettings({ minimumNodes: 3, preparationSeconds: 60 });
+    expect(useQubro.getState().workflowSettings).toEqual({ minimumNodes: 3, preparationSeconds: 60 });
+    s.setWorkflowSettings({ minimumNodes: 0, preparationSeconds: 999 });
+    expect(useQubro.getState().workflowSettings).toEqual({ minimumNodes: 1, preparationSeconds: 300 });
+    s.setModelTransform({
+      scale: { x: 2, y: 1, z: 1 },
+      rotation: { x: 0, y: 45, z: 0 },
+      position: { x: 1, y: 0, z: 0 },
+      uniformScale: false,
+    });
+    expect(useQubro.getState().modelTransform.scale.x).toBe(2);
+    useQubro.getState().resetModelTransform();
+    expect(useQubro.getState().modelTransform).toEqual({
+      scale: { x: 1, y: 1, z: 1 },
+      rotation: { x: 0, y: 0, z: 0 },
+      position: { x: 0, y: 0, z: 0 },
+      uniformScale: false,
+    });
   });
 });

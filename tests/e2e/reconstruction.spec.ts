@@ -32,7 +32,9 @@ async function runReconstruction(
 ): Promise<number> {
   await host.goto('/dashboard/model');
   await setupModel();
-  await host.getByRole('button', { name: /START PROCESSING|Start computing session/i }).first().click();
+  await expect(host.locator('canvas')).toHaveCount(0);
+  await host.getByLabel('Preparation target in seconds', { exact: true }).fill('1');
+  await host.getByRole('button', { name: 'CREATE', exact: true }).click();
   await host.waitForURL(/\/dashboard\/session\//, { timeout: 30_000 });
   const href = await host.locator('a[href*="/join/"]').first().getAttribute('href');
   expect(href).toBeTruthy();
@@ -67,13 +69,14 @@ async function runReconstruction(
       });
     }
 
-    await host.getByRole('tab', { name: 'Live' }).click();
-    await host.getByRole('button', { name: /Start processing/ }).first().click();
-    await expect(
-      host.getByText(`${expectedTasks} of ${expectedTasks} tasks completed`),
-    ).toBeVisible({ timeout: 60_000 });
-
-    await host.getByRole('tab', { name: 'Results' }).click();
+    await expect(host.getByTestId('minimum-node-status')).toContainText('1 / 1 online', { timeout: 30_000 });
+    await host.getByRole('button', { name: 'Start Processing', exact: true }).click();
+    await expect(host.getByText('Stage 3 · Processing')).toBeVisible({ timeout: 30_000 });
+    await host.waitForURL(/tab=results/, { timeout: 60_000 });
+    await expect(host.getByTestId('reconstruction-viewer')).toBeVisible({ timeout: 30_000 });
+    await expect
+      .poll(async () => host.getByTestId('reconstruction-viewer').getAttribute('data-reveal-state'), { timeout: 30_000 })
+      .toBe('interactive');
     const diffAlert = host.getByText(/Distributed vs local: max diff/);
     await expect(diffAlert).toBeVisible({ timeout: 30_000 });
     const text = await diffAlert.innerText();

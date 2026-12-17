@@ -76,6 +76,29 @@ export interface TaskResult {
   data: string;
 }
 
+/**
+ * Workflow configuration (SPEC-V5 §1): processing must not start until at
+ * least `minimumNodes` nodes are connected, and the preparation stage
+ * (geometry analysis, batching, distribution, validation) is budgeted
+ * `preparationSeconds` (default 45 — a target, not a fake timer: work
+ * that finishes early may proceed early, work that runs long continues).
+ *
+ * The host UI offers minimumNodes 1..MAX_MINIMUM_NODES. The backend also
+ * accepts 0 (MIN_MINIMUM_NODES) for legacy queue-before-join API clients
+ * that create tasks before any node connects; new sessions default to 1.
+ */
+export const DEFAULT_MINIMUM_NODES = 1;
+export const MIN_MINIMUM_NODES = 0;
+export const MAX_MINIMUM_NODES = 20;
+export const DEFAULT_PREPARATION_SECONDS = 45;
+export const MIN_PREPARATION_SECONDS = 0;
+export const MAX_PREPARATION_SECONDS = 300;
+
+export interface WorkflowConfig {
+  minimumNodes: number;
+  preparationSeconds: number;
+}
+
 export interface SessionInfo {
   id: string;
   code: string; // e.g. QUBRO-82941
@@ -84,6 +107,10 @@ export interface SessionInfo {
   modelName: string | null;
   vertexCount: number;
   transform: TransformDescriptor | null;
+  /** Connected (online/busy) nodes required before the first task. */
+  minimumNodes: number;
+  /** Preparation-stage budget in seconds (SPEC-V5 default 45). */
+  preparationSeconds: number;
   expiresAt: string;
   createdAt: string;
 }

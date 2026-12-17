@@ -7,7 +7,7 @@
 │  HOST BROWSER (desktop)    │ ────────────────────────▶ │  BACKEND (Render)        │
 │  React + Vite + Three.js   │   REST + Socket.IO        │  Express + Socket.IO     │
 │  - Dashboard               │                           │  - Session Manager       │
-│  - GLB upload + 3D preview │                           │  - Node Registry         │
+│  - GLB upload (preview hidden) │                           │  - Node Registry         │
 │  - QR pairing              │                           │  - Task Scheduler        │
 │  - Session control         │                           │  - Result Validator      │
 │  - Result reconstruction   │                           │  - Prisma / PostgreSQL   │
@@ -33,25 +33,44 @@ TaskResults, ActivityLogs.
   Motion (Framer Motion successor), Three.js + React Three Fiber + Drei, Zustand,
   TanStack Query, Recharts, Lucide.
 - **Tagline:** “Your Network Is Your Supercomputer.”
-- **Design tokens (binding Stitch project / SPEC-V2):** background `#252525`,
-  primary panel `#303030`, secondary panel `#383838`, highlight `#454545`,
-  primary border `#F0F0F0`, secondary border `#D5D5D5`, primary text `#F5F5F5`,
-  secondary text `#B8B8B8`, muted text `#858585`. Dark charcoal industrial
-  control-panel surfaces with thick off-white borders and rounded rectangular
-  panels; no unrelated colorful gradients.
+- **Design tokens (binding zip-export UI):** light zinc monochrome — primary
+  `#18181B`, surface `#FAFAFA`, surface-container-low `#F4F4F5`,
+  surface-container `#FFFFFF`, surface-container-high `#E4E4E7`, on-surface
+  `#18181B`, on-surface-variant `#52525B`, outline `#71717A`, outline-variant
+  `#E4E4E7`; Inter + Spline Sans Mono + Material Symbols. See
+  `design/ZIP-EXPORT-DESIGN.md`.
 - **Routes:**
   - `/` — landing (product intro, live network status from backend, CTA to dashboard)
   - `/dashboard` — host dashboard (Overview / Compute Network / Model Processing /
     Sessions / Activity / Settings)
-  - `/dashboard/model` — GLB upload + interactive 3D preview + model stats
-  - `/dashboard/session/:id` — session view: QR, nodes, live processing, results
+- `/dashboard/model` — Stage 1 Upload: GLB validation/metadata/workflow
+    configuration + CREATE; **no original-model preview or canvas**
+  - `/dashboard/session/:id` — Stages 2–5: QR/device connection with a
+    configurable minimum-node gate, real preparation/processing stages,
+    top-to-bottom reconstruction reveal, interactive 3D viewer and
+    transformation controls; Pairing/Nodes/Live/Results/Session tabs preserved
   - `/join/:token` — mobile node join + consent + capability detection + live node UI
   - `/settings` — resource mode (Low/Balanced/High), limits
 - **State:** Zustand store for session/node/task state, fed exclusively by REST +
   Socket.IO. TanStack Query for REST reads. No hardcoded counts; empty states.
-- **GLB pipeline (client-side):** file input → type/size validation → GLTFLoader
-  parse → scene stats (vertices, triangles, meshes, textures, hierarchy, bounding
-  box) → R3F interactive preview (orbit/zoom) → vertex extraction for workloads.
+- **GLB pipeline (client-side):** file input → type/size/magic validation →
+  GLTFLoader parse → scene stats + geometry layout + unsupported-feature report
+  → parsed scene held internally with **no preview** → CREATE creates a real
+  backend session/QR → minimum online nodes unlock processing → packed
+  world-space vertices are batched to node Web Workers → validated results are
+  written back into a cloned scene preserving hierarchy/materials/textures/UVs/
+  indices/normals → Three.js clipping-plane reveal top-to-bottom → interactive
+  orbit/zoom/pan + Object3D scale/rotation/position controls.
+- **Supported GLB subset:** static triangle meshes with VEC3 positions, indexed
+  or non-indexed, shared geometry cloned per mesh occurrence, supported
+  required extensions listed in `frontend/src/utils/glb.ts`. Skinned meshes,
+  morph targets, animations, non-triangle primitives, instancing, Draco and
+  meshopt are detected/reported and block CREATE rather than being corrupted.
+- **Preparation target:** `preparationSeconds` defaults to 45 and is stored on
+  the session. It is a countdown/target for real analysis, batching,
+  distribution, execution, collection, validation and reconstruction
+  preparation — never a fake completion timer. Early validated completion may
+  reveal early; overtime continues with actual stage/task progress.
 - **Node execution:** a Web Worker (`workers/vertexWorker.ts`) runs the transform
   off the UI thread. Capability detection reports Workers/WASM/WebGPU/memory/
   battery. WebGPU is probed (`navigator.gpu`) but the v1 executor is CPU/WASM;
@@ -116,7 +135,8 @@ TaskResults, ActivityLogs.
 ```
 User        (id, email?, createdAt)          — optional in v1; sessions are anonymous
 Session     (id, code QUBRO-xxxxx, joinTokenHash, hostTokenHash, status, resourceMode,
-             modelName, vertexCount, transform, expiresAt, createdAt)
+             modelName, vertexCount, transform, minimumNodes, preparationSeconds,
+             expiresAt, createdAt)
 Node        (id, sessionId, deviceInfo JSON, capabilities JSON, status, lastHeartbeat,
              tasksCompleted, tasksFailed, joinedAt)
 Task        (id, sessionId, nodeId?, operation, vertexOffset, vertexCount, payload JSON,
@@ -161,8 +181,10 @@ ActivityLog (id, sessionId?, type, message, meta JSON, createdAt)
 - Unit: transform math, batching, scheduler scoring, validator, token handling.
 - Integration: REST endpoints, socket join/assign/result flow, token expiry,
   duplicate registration, disconnect redistribution.
-- E2E (Playwright): GLB upload → preview, session + QR, node join (headless
-  browser as node), distribution, disconnect redistribution, invalid-result
-  rejection, distributed-vs-local output match.
+- E2E (Playwright): GLB upload with no preview/canvas → CREATE → session + QR
+  → minimum-node gate → node join (headless browser as node) → distribution →
+  disconnect redistribution → stage progress → clipping reveal → interactive
+  viewer/transform controls/reset → invalid-result rejection →
+  distributed-vs-local output match.
 - Physical-phone acceptance (spec §20) cannot run from this VM — simulated nodes
   stand in; the physical test is recorded as owed.

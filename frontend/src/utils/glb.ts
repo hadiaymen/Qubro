@@ -2,6 +2,65 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MAX_GLB_BYTES } from '@qubro/shared';
 
+/**
+ * Supported GLB subset for distributed vertex transformation + faithful
+ * reconstruction (SPEC-V5 §4):
+ *  - binary glTF 2.0, static triangle meshes (indexed or non-indexed),
+ *  - arbitrary node hierarchy / node transforms, shared geometry (cloned
+ *    per mesh occurrence during reconstruction, never mutated in place),
+ *  - materials/textures, UVs, normals, vertex colours and indices, all
+ *    preserved untouched by the writeback in lib/reconstructionScene.ts,
+ *  - the required extensions in SUPPORTED_REQUIRED_EXTENSIONS below.
+ * Anything outside that subset is detected and reported in
+ * `stats.unsupportedFeatures` (skinned meshes, morph targets, animations,
+ * point/line primitives, instanced meshes) or rejected outright when it
+ * cannot be interpreted safely (Draco/meshopt compression and any other
+ * unsupported *required* extension). Nothing is silently corrupted: the
+ * reconstruction helper refuses skinned/morph scenes, and point/line
+ * primitives are preserved untransformed rather than fed to the workers.
+ */
+export type UnsupportedFeatureKind =
+  | 'skinned-mesh'
+  | 'morph-targets'
+  | 'animations'
+  | 'non-triangle-primitive'
+  | 'instanced-mesh'
+  | 'missing-position'
+  | 'unsupported-required-extension';
+
+export interface UnsupportedFeature {
+  kind: UnsupportedFeatureKind;
+  /** Human-readable explanation safe to show in the UI. */
+  message: string;
+  /** First affected mesh/node names (capped), when applicable. */
+  meshNames?: string[];
+  /** How many scene objects are affected, when applicable. */
+  count?: number;
+}
+
+/**
+ * One triangle mesh's slice of the packed world-space vertex array, in
+ * scene traversal order — the same order `vertices` was extracted in and
+ * the order reconstruction walks the cloned scene. `matrixWorld` is the
+ * mesh node's world matrix (16 column-major elements) at parse time;
+ * reconstruction inverts it to write transformed world vertices back into
+ * the mesh's local space.
+ */
+export interface GeometryLayoutEntry {
+  /** Position in traversal order (0-based). */
+  index: number;
+  meshName: string;
+  /** Offset of this mesh's first vertex in the packed array (in vertices). */
+  vertexOffset: number;
+  vertexCount: number;
+  /** 16 column-major elements of the mesh node's matrixWorld. */
+  matrixWorld: number[];
+  indexed: boolean;
+  hasNormal: boolean;
+  hasUv: boolean;
+  hasColor: boolean;
+}
+
 export interface ModelStats {
   vertices: number;
   triangles: number;
@@ -11,12 +70,21 @@ export interface ModelStats {
   animations: number;
   hierarchy: string[];
   boundingBox: { min: [number, number, number]; max: [number, number, number]; size: [number, number, number] };
+  /**
+   * Human-readable descriptions of features outside the supported
+   * subset; empty for a fully supported model. Structured detail is
+   * available from detectUnsupportedFeatures().
+   */
+  unsupportedFeatures: string[];
 }
 
 export interface ParsedModel {
   stats: ModelStats;
+  /** Packed world-space vertex positions (x,y,z), traversal order. */
   vertices: Float32Array;
   scene: THREE.Group;
+  /** Per-mesh slices of `vertices`, traversal order. */
+  geometryLayout: GeometryLayoutEntry[];
 }
 
 export class GlbError extends Error {}
@@ -41,6 +109,31 @@ export function validateGlbFile(file: File): string | null {
 }
 
 const MAX_VERTICES = 10_000_000;
+
+/**
+ * Required glTF extensions QUBRO can interpret faithfully: GLTFLoader
+ * handles them natively and none of them changes how positions are
+ * written back. Any other entry in `extensionsRequired` is rejected —
+ * per the glTF spec a required extension must be understood, and
+ * guessing would risk silently corrupting the model.
+ */
+export const SUPPORTED_REQUIRED_EXTENSIONS: ReadonlySet<string> = new Set([
+  'KHR_texture_transform',
+  'KHR_mesh_quantization',
+  'KHR_lights_punctual',
+  'KHR_materials_unlit',
+  'KHR_materials_emissive_strength',
+  'KHR_materials_ior',
+  'KHR_materials_specular',
+  'KHR_materials_transmission',
+  'KHR_materials_volume',
+  'KHR_materials_clearcoat',
+  'KHR_materials_sheen',
+  'KHR_materials_iridescence',
+  'KHR_materials_anisotropy',
+  'KHR_materials_dispersion',
+  'EXT_texture_webp',
+]);
 
 interface GlbJson {
   extensionsRequired?: string[];
@@ -78,6 +171,13 @@ export function inspectGlb(buffer: ArrayBuffer): GlbJson {
   }
   if (required.includes('EXT_meshopt_compression')) {
     throw new GlbError('This GLB uses meshopt compression, which QUBRO does not decode yet. Export it without meshopt compression and upload again.');
+  }
+  const unsupportedRequired = required.filter((e) => !SUPPORTED_REQUIRED_EXTENSIONS.has(e));
+  if (unsupportedRequired.length > 0) {
+    throw new GlbError(
+      `This GLB requires glTF extension${unsupportedRequired.length > 1 ? 's' : ''} QUBRO does not support: ` +
+        `${unsupportedRequired.join(', ')}. Re-export it without ${unsupportedRequired.length > 1 ? 'those extensions' : 'that extension'} and upload again.`,
+    );
   }
   return json;
 }
@@ -121,6 +221,7 @@ function collectStats(scene: THREE.Group): Omit<ModelStats, 'boundingBox'> {
     materials: materials.size,
     animations: 0,
     hierarchy: hierarchy.slice(0, 200),
+    unsupportedFeatures: [],
   };
 }
 
@@ -134,9 +235,92 @@ function depthOf(obj: THREE.Object3D): number {
   return d;
 }
 
+const UNSUPPORTED_MESSAGES: Record<UnsupportedFeatureKind, string> = {
+  'skinned-mesh':
+    'Skinned mesh(es) detected: skeletal animation is outside the supported subset, so distributed vertex transformation would not be applied faithfully.',
+  'morph-targets':
+    'Morph target(s) detected: morphing is outside the supported subset, so distributed vertex transformation would not be applied faithfully.',
+  animations:
+    'Animation clip(s) detected: QUBRO does not play GLB animations; the reconstructed model is shown in its static pose.',
+  'non-triangle-primitive':
+    'Point/line primitive(s) detected: only triangle meshes are distributed to nodes; point/line geometry is preserved untransformed.',
+  'instanced-mesh':
+    'Instanced mesh(es) detected: GPU instancing is outside the supported subset, so per-instance geometry cannot be transformed faithfully.',
+  'missing-position':
+    'Mesh(es) without a POSITION attribute detected: they carry no vertices to process and are preserved as-is.',
+  'unsupported-required-extension':
+    'Unsupported required glTF extension(s) detected.',
+};
+
+/**
+ * Detect scene features outside the supported subset (see the subset
+ * definition at the top of this file). Pure scene walk — also used by
+ * the reconstruction helper to refuse scenes it cannot write back
+ * faithfully. Findings are aggregated by kind so a model with hundreds
+ * of skinned meshes reports one entry, not hundreds.
+ */
+export function detectUnsupportedFeatures(
+  scene: THREE.Object3D,
+  options: { animationCount?: number; extensionsRequired?: string[] } = {},
+): UnsupportedFeature[] {
+  const found = new Map<UnsupportedFeatureKind, { count: number; meshNames: string[] }>();
+  const note = (kind: UnsupportedFeatureKind, name: string) => {
+    const entry = found.get(kind) ?? { count: 0, meshNames: [] };
+    entry.count += 1;
+    if (name && entry.meshNames.length < 5 && !entry.meshNames.includes(name)) {
+      entry.meshNames.push(name);
+    }
+    found.set(kind, entry);
+  };
+  scene.traverse((obj) => {
+    const anyObj = obj as THREE.Object3D & {
+      isPoints?: boolean; isLine?: boolean; isSkinnedMesh?: boolean; isInstancedMesh?: boolean;
+    };
+    if (anyObj.isPoints || anyObj.isLine) {
+      note('non-triangle-primitive', obj.name);
+      return;
+    }
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    const geo = mesh.geometry as THREE.BufferGeometry;
+    if (anyObj.isSkinnedMesh || geo?.getAttribute?.('skinIndex') || geo?.getAttribute?.('skinWeight')) {
+      note('skinned-mesh', obj.name);
+    }
+    if (anyObj.isInstancedMesh) note('instanced-mesh', obj.name);
+    const morphs = geo?.morphAttributes ? Object.values(geo.morphAttributes).flat() : [];
+    if (morphs.length > 0 || (mesh.morphTargetInfluences?.length ?? 0) > 0) {
+      note('morph-targets', obj.name);
+    }
+    if (!geo?.getAttribute?.('position')) note('missing-position', obj.name);
+  });
+  const out: UnsupportedFeature[] = [];
+  for (const [kind, { count, meshNames }] of found) {
+    out.push({ kind, message: UNSUPPORTED_MESSAGES[kind], count, meshNames });
+  }
+  if ((options.animationCount ?? 0) > 0) {
+    out.push({
+      kind: 'animations',
+      message: UNSUPPORTED_MESSAGES.animations,
+      count: options.animationCount,
+    });
+  }
+  const unsupportedRequired = (options.extensionsRequired ?? []).filter(
+    (e) => !SUPPORTED_REQUIRED_EXTENSIONS.has(e),
+  );
+  if (unsupportedRequired.length > 0) {
+    out.push({
+      kind: 'unsupported-required-extension',
+      message: `Unsupported required glTF extension(s): ${unsupportedRequired.join(', ')}.`,
+      count: unsupportedRequired.length,
+      meshNames: unsupportedRequired,
+    });
+  }
+  return out;
+}
+
 /** Parse a GLB ArrayBuffer with GLTFLoader and extract stats + packed vertices. */
 export async function parseGlb(buffer: ArrayBuffer): Promise<ParsedModel> {
-  inspectGlb(buffer);
+  const json = inspectGlb(buffer);
   const loader = new GLTFLoader();
   let gltf;
   try {
@@ -151,6 +335,14 @@ export async function parseGlb(buffer: ArrayBuffer): Promise<ParsedModel> {
     throw new GlbError(`This GLB has ${base.vertices.toLocaleString()} vertices; QUBRO accepts at most ${MAX_VERTICES.toLocaleString()} vertices per model.`);
   }
   base.animations = gltf.animations.length;
+  base.unsupportedFeatures = detectUnsupportedFeatures(scene, {
+    animationCount: gltf.animations.length,
+    extensionsRequired: json.extensionsRequired ?? [],
+  }).map((f) =>
+    f.meshNames && f.meshNames.length > 0
+      ? `${f.message} Affected: ${f.meshNames.join(', ')}${(f.count ?? 0) > f.meshNames.length ? ` (+${(f.count ?? 0) - f.meshNames.length} more)` : ''}.`
+      : f.message,
+  );
   const box = new THREE.Box3().setFromObject(scene);
   const size = new THREE.Vector3();
   box.getSize(size);
@@ -166,6 +358,7 @@ export async function parseGlb(buffer: ArrayBuffer): Promise<ParsedModel> {
   // each mesh node's matrixWorld keeps distributed output aligned with
   // the rendered scene for translated/rotated/scaled multi-node models.
   const chunks: Float32Array[] = [];
+  const geometryLayout: GeometryLayoutEntry[] = [];
   let total = 0;
   const vertex = new THREE.Vector3();
   scene.traverse((obj) => {
@@ -186,6 +379,17 @@ export async function parseGlb(buffer: ArrayBuffer): Promise<ParsedModel> {
         arr[i * 3 + 1] = vertex.y;
         arr[i * 3 + 2] = vertex.z;
       }
+      geometryLayout.push({
+        index: geometryLayout.length,
+        meshName: mesh.name,
+        vertexOffset: total / 3,
+        vertexCount: pos.count,
+        matrixWorld: [...mesh.matrixWorld.elements],
+        indexed: mesh.geometry.index != null,
+        hasNormal: mesh.geometry.getAttribute('normal') != null,
+        hasUv: mesh.geometry.getAttribute('uv') != null,
+        hasColor: mesh.geometry.getAttribute('color') != null,
+      });
       chunks.push(arr);
       total += arr.length;
     }
@@ -199,7 +403,7 @@ export async function parseGlb(buffer: ArrayBuffer): Promise<ParsedModel> {
   if (vertices.length === 0) {
     throw new GlbError('This GLB contains no vertex geometry to process.');
   }
-  return { stats, vertices, scene };
+  return { stats, vertices, scene, geometryLayout };
 }
 
 /** Build a minimal valid GLB (one triangle) in memory — used by tests and the demo model. */

@@ -1,5 +1,13 @@
 import type { PrismaClient, Session } from '@prisma/client';
-import type { Capabilities, DeviceInfo, SessionInfo, TransformDescriptor } from '@qubro/shared';
+import {
+  DEFAULT_MINIMUM_NODES,
+  DEFAULT_PREPARATION_SECONDS,
+  type Capabilities,
+  type DeviceInfo,
+  type SessionInfo,
+  type TransformDescriptor,
+  type WorkflowConfig,
+} from '@qubro/shared';
 import { env } from '../config/env.js';
 import { ApiError } from '../middleware/errors.js';
 import { generateSessionCode, generateToken, hashToken, verifyToken } from '../utils/tokens.js';
@@ -16,6 +24,8 @@ export function toSessionInfo(session: Session): SessionInfo {
     modelName: session.modelName,
     vertexCount: session.vertexCount,
     transform: (session.transform as TransformDescriptor | null) ?? null,
+    minimumNodes: session.minimumNodes,
+    preparationSeconds: session.preparationSeconds,
     expiresAt: session.expiresAt.toISOString(),
     createdAt: session.createdAt.toISOString(),
   };
@@ -26,7 +36,13 @@ export interface CreateSessionInput {
   modelName?: string;
   vertexCount?: number;
   transform?: TransformDescriptor;
+  /** Defaults to DEFAULT_MINIMUM_NODES (1); 0 = legacy queue-before-join. */
+  minimumNodes?: number;
+  /** Defaults to DEFAULT_PREPARATION_SECONDS (45). */
+  preparationSeconds?: number;
 }
+
+export type UpdateWorkflowInput = Partial<WorkflowConfig>;
 
 export interface JoinSessionInput {
   joinToken: string;
@@ -75,6 +91,8 @@ export class SessionService {
             transform: input.transform
               ? JSON.parse(JSON.stringify(input.transform))
               : undefined,
+            minimumNodes: input.minimumNodes ?? DEFAULT_MINIMUM_NODES,
+            preparationSeconds: input.preparationSeconds ?? DEFAULT_PREPARATION_SECONDS,
             expiresAt,
           },
         });
@@ -87,6 +105,8 @@ export class SessionService {
 
     await this.activity.log(session.id, 'session:created', `session ${session.code} created`, {
       resourceMode: session.resourceMode,
+      minimumNodes: session.minimumNodes,
+      preparationSeconds: session.preparationSeconds,
       expiresAt: expiresAt.toISOString(),
     });
     const info = toSessionInfo(session);
@@ -107,6 +127,57 @@ export class SessionService {
       if (session.status !== 'expired') await this.expireSession(session);
       throw ApiError.gone('session token has expired');
     }
+  }
+
+  /**
+   * Update the SPEC-V5 workflow config (host-only; enforced by the route's
+   * host-token middleware). Allowed only while the session is live and
+   * before any task exists — once processing has started the minimum-node
+   * requirement and preparation budget that gated it must not move, so a
+   * later PATCH is a 409. The session row is locked inside the transaction
+   * (task creation takes the same lock) so a concurrent first-task create
+   * cannot slip between the task-count check and the update.
+   */
+  async updateWorkflowConfig(
+    sessionId: string,
+    input: UpdateWorkflowInput,
+  ): Promise<SessionInfo> {
+    const session = await this.getSession(sessionId);
+    await this.assertLive(session);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${sessionId} FOR UPDATE`;
+      const fresh = await tx.session.findUnique({ where: { id: sessionId } });
+      if (!fresh) throw ApiError.notFound('session not found');
+      if (fresh.status !== 'active' || fresh.expiresAt.getTime() <= Date.now()) {
+        throw ApiError.gone('session has ended or expired');
+      }
+      const taskCount = await tx.task.count({ where: { sessionId } });
+      if (taskCount > 0) {
+        throw ApiError.conflict(
+          'workflow configuration cannot be changed after processing tasks have been created',
+        );
+      }
+      return tx.session.update({
+        where: { id: sessionId },
+        data: {
+          ...(input.minimumNodes !== undefined ? { minimumNodes: input.minimumNodes } : {}),
+          ...(input.preparationSeconds !== undefined
+            ? { preparationSeconds: input.preparationSeconds }
+            : {}),
+        },
+      });
+    });
+    await this.activity.log(
+      sessionId,
+      'session:workflow-updated',
+      `workflow config updated (minimumNodes=${updated.minimumNodes}, ` +
+        `preparationSeconds=${updated.preparationSeconds})`,
+      {
+        minimumNodes: updated.minimumNodes,
+        preparationSeconds: updated.preparationSeconds,
+      },
+    );
+    return toSessionInfo(updated);
   }
 
   /**

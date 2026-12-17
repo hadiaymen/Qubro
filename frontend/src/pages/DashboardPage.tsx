@@ -10,6 +10,7 @@ import { Alert, Progress } from '../components/ui/primitives';
 import { Icon, deviceIcon } from '../components/common/Icon';
 import { QrPanel } from '../components/qr/QrPanel';
 import { WorkloadChart, overallThroughput } from '../components/dashboard/Charts';
+import { WorkflowConfigControls, WorkflowStageRail } from '../components/workflow/WorkflowChrome';
 import { cn, formatBytes, formatNumber } from '../lib/utils';
 
 const MODES: Array<{ value: ResourceMode; label: string }> = [
@@ -54,6 +55,9 @@ export function DashboardPage() {
   const resourceMode = useQubro((s) => s.resourceMode);
   const setResourceMode = useQubro((s) => s.setResourceMode);
   const transform = useQubro((s) => s.transform);
+  const workflowSettings = useQubro((s) => s.workflowSettings);
+  const setWorkflowSettings = useQubro((s) => s.setWorkflowSettings);
+  const revealComplete = useQubro((s) => s.reconstructionRevealComplete);
   const setSession = useQubro((s) => s.setSession);
   const addActivity = useQubro((s) => s.addActivity);
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +82,8 @@ export function DashboardPage() {
     mutationFn: () =>
       api.createSession({
         resourceMode,
+        minimumNodes: workflowSettings.minimumNodes,
+        preparationSeconds: workflowSettings.preparationSeconds,
         ...(model ? { modelName: model.name, vertexCount: model.stats.vertices, transform } : {}),
       }),
     onSuccess: (res) => {
@@ -112,6 +118,21 @@ export function DashboardPage() {
     } catch (e) {
       setError(e instanceof ApiError ? e.message : (e as Error).message);
     }
+  }
+
+  async function removeModel() {
+    if (!model) return;
+    if (session && hostToken) {
+      try {
+        await api.revokeSession(session.id, hostToken);
+        addActivity('session:ended', `Session ${session.code} ended because the model was removed`);
+      } catch {
+        setError(`Model removed locally, but session ${session.code} could not be revoked; it will expire automatically.`);
+      }
+      setSession(null, null);
+    }
+    URL.revokeObjectURL(model.objectUrl);
+    setModel(null);
   }
 
   function downloadResult() {
@@ -256,6 +277,12 @@ export function DashboardPage() {
         </div>
       </header>
 
+      <WorkflowStageRail
+        current={
+          model?.transformedVertices ? (revealComplete ? 5 : 4) : tasks.length ? 3 : session ? 2 : 1
+        }
+      />
+
       {/* Metric cards (export) */}
       <section aria-label="Network metrics" className="grid grid-cols-2 gap-gutter-md lg:grid-cols-4">
         {metrics.map((m) => (
@@ -277,7 +304,7 @@ export function DashboardPage() {
             <div className="flex flex-col gap-gutter-xs">
               <h2 className="font-headline text-headline-md text-on-surface">Computing Workload</h2>
               <p className="font-body text-body-sm text-on-surface-variant">
-                Upload a 3D GLB asset, inspect geometry, and configure distributed execution.
+                Upload a 3D GLB asset, configure the workflow, CREATE a QR session, and connect real devices. The model preview stays hidden until reconstruction.
               </p>
             </div>
             {model && (
@@ -300,7 +327,7 @@ export function DashboardPage() {
                 type="button"
                 aria-label="Remove loaded model"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-on-surface-variant transition-colors duration-state-change hover:bg-surface-container hover:text-on-surface"
-                onClick={() => { URL.revokeObjectURL(model.objectUrl); setModel(null); }}
+                onClick={() => void removeModel()}
               >
                 <Icon name="close" className="text-[18px]" />
               </button>
@@ -324,15 +351,19 @@ export function DashboardPage() {
             {model ? (
               <>
                 <p className="font-body text-body-sm text-on-surface-variant">
-                  {model.name} is loaded and validated. Orbit, wireframe and bounds controls live in the GLB workspace.
+                  {model.transformedVertices
+                    ? `${model.name} has been reconstructed from validated node results.`
+                    : `${model.name} is held internally with its preview hidden until distributed reconstruction.`}
                 </p>
                 <Button variant="secondary" size="sm" asChild>
-                  <Link to="/dashboard/model"><Icon name="visibility" className="text-[16px]" /> Open 3D Viewer</Link>
+                  <Link to={model.transformedVertices && session ? `/dashboard/session/${session.id}?tab=results` : '/dashboard/model'}>
+                    <Icon name="view_in_ar" className="text-[16px]" /> {model.transformedVertices ? 'Open Interactive 3D Viewer' : 'Open GLB Workspace'}
+                  </Link>
                 </Button>
               </>
             ) : (
               <p className="font-body text-body-sm text-on-surface-variant">
-                3D model preview will appear here once a GLB file is uploaded.
+                Visualization stays hidden after upload. The first visual is the top-to-bottom reconstruction after connected nodes return validated results.
               </p>
             )}
           </div>
@@ -395,24 +426,51 @@ export function DashboardPage() {
             </div>
           </div>
 
+          <WorkflowConfigControls
+            value={session ? { minimumNodes: session.minimumNodes, preparationSeconds: session.preparationSeconds } : workflowSettings}
+            onChange={(value) => setWorkflowSettings(value)}
+            disabled={Boolean(session)}
+            compact
+          />
+          {session && (
+            <p className="font-body text-body-sm text-on-surface-variant">
+              Session workflow settings are stored on the backend. Adjust them in Stage 2 before processing starts.
+            </p>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
             <p className="font-body text-body-sm text-on-surface-variant">
               {!model
-                ? 'Upload a GLB model and connect at least one device to start.'
+                ? 'Stage 1: upload a supported GLB model first.'
                 : !session
-                  ? 'Start creates a session, then pair a device with the QR code.'
-                  : online === 0
-                    ? 'Connect at least one device, then start processing in the session.'
-                    : 'Ready — start processing in the live session view.'}
+                  ? 'Stage 1 complete: open the GLB workspace and click CREATE to generate the secure QR session.'
+                  : model.transformedVertices
+                    ? 'Reconstruction complete — open the interactive 3D viewer and transformation controls.'
+                    : tasks.length
+                      ? 'Stage 3 processing is underway or complete; open live progress.'
+                      : online < session.minimumNodes
+                        ? `Stage 2: ${online} / ${session.minimumNodes} required node(s) online. Processing stays locked until the minimum connects.`
+                        : 'Minimum node requirement met — open Stage 2 and start processing.'}
             </p>
             <Button
-              disabled={!model || createSession.isPending}
+              disabled={!model}
               onClick={() => {
-                if (session) navigate(`/dashboard/session/${session.id}?tab=live`);
-                else startSession();
+                if (!session) navigate('/dashboard/model');
+                else if (model?.transformedVertices) navigate(`/dashboard/session/${session.id}?tab=results`);
+                else if (tasks.length) navigate(`/dashboard/session/${session.id}?tab=live`);
+                else navigate(`/dashboard/session/${session.id}?tab=pairing`);
               }}
             >
-              <Icon name="play_arrow" className="text-[18px]" /> {createSession.isPending ? 'Creating secure session...' : 'Start Processing'}
+              <Icon name={model?.transformedVertices ? 'view_in_ar' : session ? 'qr_code_2' : 'play_arrow'} className="text-[18px]" />{' '}
+              {!model
+                ? 'Upload GLB first'
+                : !session
+                  ? 'CREATE'
+                  : model.transformedVertices
+                    ? 'Open Interactive 3D Viewer'
+                    : tasks.length
+                      ? 'Open Processing'
+                      : 'Open Device Connection'}
             </Button>
           </div>
         </section>
@@ -423,7 +481,7 @@ export function DashboardPage() {
             <div className="flex flex-wrap items-start justify-between gap-gutter-sm">
               <div className="flex flex-col gap-gutter-xs">
                 <h2 className="font-headline text-headline-md text-on-surface">Connected Devices</h2>
-                <p className="font-body text-body-sm text-on-surface-variant">Devices participating in this computing session.</p>
+                <p className="font-body text-body-sm text-on-surface-variant">{session ? `${online} / ${session.minimumNodes} required node(s) online · ${online >= session.minimumNodes ? 'minimum met' : 'processing locked'}` : 'Devices participating in this computing session.'}</p>
               </div>
               <Button size="sm" onClick={connectDevice} disabled={createSession.isPending}>
                 <Icon name="qr_code_2" className="text-[16px]" /> Connect Device
@@ -645,11 +703,13 @@ export function DashboardPage() {
           <div className="flex flex-col gap-gutter-sm">
             {model?.transformedVertices ? (
               <Button variant="secondary" className="w-full" asChild>
-                <Link to="/dashboard/model"><Icon name="visibility" className="text-[18px]" /> View Processed Model</Link>
+                <Link to={session ? `/dashboard/session/${session.id}?tab=results` : '/dashboard/model'}>
+                  <Icon name="view_in_ar" className="text-[18px]" /> Open Interactive 3D Viewer
+                </Link>
               </Button>
             ) : (
               <Button variant="secondary" className="w-full" disabled>
-                <Icon name="visibility" className="text-[18px]" /> View Processed Model
+                <Icon name="view_in_ar" className="text-[18px]" /> Open Interactive 3D Viewer
               </Button>
             )}
             <Button className="w-full" onClick={downloadResult} disabled={!model?.transformedVertices}>

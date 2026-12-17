@@ -31,7 +31,7 @@ const VERTICES = 72_000;
 const TRIANGLES = 24_000;
 const EXPECTED_TASKS = 9;
 
-test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconnect mid-processing → reconstruct within 1e-5', async ({
+test('QUBRO v5 TEST 1–13: upload hidden → CREATE → QR → minimum 3 nodes → distribute → disconnect → reveal → transform within 1e-5', async ({
   page: host,
   browser,
 }, testInfo) => {
@@ -58,7 +58,7 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
       log('landing rendered, backend health reported live in UI');
     });
 
-    await test.step('Steps 2–3: upload a valid GLB, model appears in the 3D viewer with stats', async () => {
+    await test.step('TEST 1: upload a valid GLB; stats show but no model preview/canvas appears', async () => {
       await host.goto('/dashboard/model');
       await expect(host.locator('input[type="file"]')).toBeAttached();
       await host.locator('input[type="file"]').setInputFiles({
@@ -70,9 +70,14 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
       await expect(host.getByText(VERTICES.toLocaleString('en-US'), { exact: true }).first()).toBeVisible();
       await expect(host.getByText('TRIANGLE COUNT')).toBeVisible();
       await expect(host.getByText(TRIANGLES.toLocaleString('en-US'), { exact: true }).first()).toBeVisible();
-      // Interactive 3D viewer canvas (Three.js / R3F) actually mounted.
-      await expect(host.locator('canvas').first()).toBeVisible({ timeout: 30_000 });
-      log(`GLB uploaded; stats shown: ${VERTICES} vertices, ${TRIANGLES} triangles; viewer canvas visible`);
+      await expect(host.getByTestId('model-hidden-waiting')).toBeVisible();
+      await expect(host.getByText(/Model held internally — preview hidden/)).toBeVisible();
+      await expect(host.getByText('e2e-sheet.glb').first()).toBeVisible();
+      await expect(host.locator('canvas')).toHaveCount(0);
+      await expect(host.getByLabel('Minimum connected nodes', { exact: true })).toHaveValue('1');
+      await expect(host.getByLabel('Preparation target in seconds', { exact: true })).toHaveValue('45');
+      await host.getByLabel('Minimum connected nodes', { exact: true }).fill('3');
+      log(`GLB uploaded; stats shown: ${VERTICES} vertices, ${TRIANGLES} triangles; no canvas/preview; minimum nodes set to 3, preparation default 45s`);
     });
 
     await test.step('Step 4: select the distributed vertex-transformation operation (Rotate)', async () => {
@@ -82,9 +87,8 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
       log('vertex-transform operation selected: rotate Y 0.60 rad (default)');
     });
 
-    await test.step('Steps 5–6: create a computing session, QR code generated for the join URL', async () => {
-      // Model page's primary action creates the computing session.
-      await host.getByRole('button', { name: /START PROCESSING|Start computing session/i }).first().click();
+    await test.step('TEST 2–3: CREATE a genuine session and QR code for the join URL', async () => {
+      await host.getByRole('button', { name: 'CREATE', exact: true }).click();
       await host.waitForURL(/\/dashboard\/session\//, { timeout: 30_000 });
       await expect(host.getByRole('heading', { name: /QUBRO-/ })).toBeVisible();
 
@@ -109,7 +113,9 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
       const dot = tokenPart.indexOf('.');
       sessionId = tokenPart.slice(0, dot);
       joinToken = tokenPart.slice(dot + 1);
-      log(`session created; QR decoded and matches join URL ${joinUrl.replace(joinToken, '<joinToken>')}`);
+      await expect(host.getByTestId('minimum-node-status')).toContainText('0 / 3 online');
+      await expect(host.getByRole('button', { name: /Waiting for 3 more node/ })).toBeDisabled();
+      log(`session created; QR decoded and matches join URL ${joinUrl.replace(joinToken, '<joinToken>')}; processing locked at 0/3 nodes`);
     });
 
     await test.step('Steps 7–9: three node browsers open the join URL, consent, register', async () => {
@@ -140,19 +146,24 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
       }
     });
 
-    await test.step('Step 10: all three nodes appear on the host dashboard', async () => {
+    await test.step('TEST 4: all three nodes appear and satisfy the minimum-node gate', async () => {
       await expect(host.getByText(/Active Node Count/)).toBeVisible({ timeout: 30_000 });
       await expect(host.getByText(/3 Devices/)).toBeVisible({ timeout: 30_000 });
       const nodes = await getNodes(sessionId, joinToken);
       expect(nodes).toHaveLength(3);
       expect(nodes.every((n) => n.status !== 'offline')).toBe(true);
-      log(`host shows Active Node Count 3 Devices; API confirms 3 nodes, none offline`);
+      await expect(host.getByTestId('minimum-node-status')).toContainText('3 / 3 online');
+      await expect(host.getByText(/Required devices connected/)).toBeVisible();
+      await expect(host.getByRole('button', { name: 'Start Processing', exact: true })).toBeEnabled();
+      log(`host shows Active Node Count 3 Devices and 3/3 minimum met; API confirms 3 nodes, none offline`);
     });
 
     let preDisconnect: TaskInfo[] = [];
-    await test.step('Steps 11–13: start processing; tasks distributed across all 3 nodes and executing', async () => {
-      await host.getByRole('tab', { name: 'Live' }).click();
-      await host.getByRole('button', { name: /Start processing/ }).first().click();
+    await test.step('TEST 5–6: start processing; real tasks distributed and stage progress reflects task state', async () => {
+      await host.getByRole('button', { name: 'Start Processing', exact: true }).click();
+      await expect(host.getByText('Stage 3 · Processing')).toBeVisible({ timeout: 30_000 });
+      await expect(host.getByText('0:45', { exact: true }).first()).toBeVisible();
+      await expect(host.getByText(/Initializing model|Analyzing geometry|Generating workload batches|Distributing tasks|Processing geometry/).first()).toBeVisible();
       preDisconnect = await waitFor(
         'work assigned to 3 distinct nodes',
         async () => {
@@ -205,15 +216,16 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
       );
     });
 
-    await test.step('Steps 14, 17–20: remaining nodes finish, results validated, output reconstructed within 1e-5', async () => {
-      await expect(
-        host.getByText(`${EXPECTED_TASKS} of ${EXPECTED_TASKS} tasks completed`),
-      ).toBeVisible({ timeout: 60_000 });
-      await expect(host.getByText('100%', { exact: true }).first()).toBeVisible();
-      // Reconstructed output viewer lives on the Live tab.
-      await expect(host.locator('canvas').first()).toBeVisible({ timeout: 30_000 });
-      // The distributed-vs-local verdict lives on the Results tab.
-      await host.getByRole('tab', { name: 'Results' }).click();
+    await test.step('TEST 7–8: remaining nodes finish, reveal runs, interactive 3D appears within 1e-5', async () => {
+      // Completion auto-opens Stage 4 reconstruction on Results.
+      await host.waitForURL(/tab=results/, { timeout: 60_000 });
+      const viewer = host.getByTestId('reconstruction-viewer');
+      await expect(viewer).toBeVisible({ timeout: 30_000 });
+      await expect(viewer.locator('canvas')).toBeVisible({ timeout: 30_000 });
+      await expect
+        .poll(async () => viewer.getAttribute('data-reveal-state'), { timeout: 30_000 })
+        .toBe('interactive');
+      await expect(host.getByText('Stage 5 · Interactive 3D Viewer')).toBeVisible();
 
       const diffAlert = host.getByText(/Distributed vs local: max diff/);
       await expect(diffAlert).toBeVisible({ timeout: 30_000 });
@@ -250,6 +262,41 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
           `${retried.length} via reassignment; nodes: ` +
           nodes.map((n) => `${n.status}/done=${n.tasksCompleted}/failed=${n.tasksFailed}`).join(' '),
       );
+    });
+
+    await test.step('TEST 9–13: scale/rotation/position update immediately, reset works, repeated edits stay in sync', async () => {
+      const viewer = host.getByTestId('reconstruction-viewer');
+      const urlBefore = host.url();
+      const before = await viewer.screenshot();
+      await host.getByLabel('Scale X', { exact: true }).fill('1.4');
+      await host.getByLabel('Scale Y', { exact: true }).fill('0.8');
+      await host.getByLabel('Scale Z', { exact: true }).fill('1.2');
+      await host.waitForTimeout(300);
+      const afterScale = await viewer.screenshot();
+      expect(afterScale.equals(before), 'scale changes must change rendered pixels immediately').toBe(false);
+
+      await host.getByLabel('Rotation X (°)', { exact: true }).fill('15');
+      await host.getByLabel('Rotation Y (°)', { exact: true }).fill('-25');
+      await host.getByLabel('Rotation Z (°)', { exact: true }).fill('10');
+      await host.getByLabel('Position X', { exact: true }).fill('0.25');
+      await host.getByLabel('Position Y', { exact: true }).fill('-0.15');
+      await host.getByLabel('Position Z', { exact: true }).fill('0.1');
+      await expect(host.getByLabel('Rotation Y (°)', { exact: true })).toHaveValue('-25');
+      await expect(host.getByLabel('Position X', { exact: true })).toHaveValue('0.25');
+
+      for (let i = 0; i < 5; i += 1) {
+        await host.getByLabel('Scale X', { exact: true }).fill(String(1 + i / 10));
+        await host.getByLabel('Rotation Z (°)', { exact: true }).fill(String(i * 5));
+      }
+      await expect(viewer).toHaveAttribute('data-reveal-state', 'interactive');
+      expect(host.url()).toBe(urlBefore);
+
+      await host.getByRole('button', { name: 'Reset all', exact: true }).click();
+      await expect(host.getByLabel('Scale X', { exact: true })).toHaveValue('1');
+      await expect(host.getByLabel('Scale Y', { exact: true })).toHaveValue('1');
+      await expect(host.getByLabel('Rotation X (°)', { exact: true })).toHaveValue('0');
+      await expect(host.getByLabel('Position X', { exact: true })).toHaveValue('0');
+      log('scale X/Y/Z changed rendered pixels; rotation/position inputs stayed synchronized; repeated edits caused no reload; Reset all restored defaults');
     });
 
     hostIssues.assertClean();

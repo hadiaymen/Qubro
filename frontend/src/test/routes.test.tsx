@@ -41,15 +41,21 @@ describe('route smoke: every route renders without crashing', () => {
 
   it('model page renders the upload UI', () => {
     renderWithRouter(<ModelPage />);
-    expect(screen.getByText('3D Viewport')).toBeTruthy();
+    expect(screen.getByText('Stage 1 · Upload')).toBeTruthy();
+    expect(screen.getByTestId('model-hidden-waiting')).toBeTruthy();
+    expect(screen.queryByText('3D Viewport')).toBeNull();
     expect(screen.getByText('Browse Files')).toBeTruthy();
     expect(screen.getByText('Asset Telemetry')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /CREATE/ })).toBeTruthy();
+    expect(screen.getByLabelText('Minimum connected nodes')).toBeTruthy();
+    expect(screen.getByLabelText('Preparation target in seconds')).toBeTruthy();
   });
 
   it('settings renders the resource-mode control', () => {
     renderWithRouter(<SettingsPage />);
     expect(screen.getByText('System Settings')).toBeTruthy();
     expect(screen.getByText('Resource mode')).toBeTruthy();
+    expect(screen.getByText('Workflow Defaults')).toBeTruthy();
   });
 
   it('session page honestly reports a missing host/join token', () => {

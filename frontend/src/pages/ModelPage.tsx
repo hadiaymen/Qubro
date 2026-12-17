@@ -1,5 +1,5 @@
-import { useRef, useState, lazy, Suspense } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { validateGlbFile, parseGlb, GlbError, makeTestGlb, isGlbMagic } from '../utils/glb';
 import { useQubro } from '../store/qubro';
@@ -10,15 +10,32 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Slider } from '../components/ui/select-slider';
 import { MonoPill, SectionPill } from '../components/common/AppShell';
 import { Icon } from '../components/common/Icon';
+import { WorkflowConfigControls, WorkflowStageRail } from '../components/workflow/WorkflowChrome';
 import { cn, formatBytes, formatNumber } from '../lib/utils';
 import type { TransformDescriptor } from '@qubro/shared';
-import { transformVertices } from '@qubro/shared';
-
-const ModelViewer = lazy(() => import('../components/models/ModelViewer').then((m) => ({ default: m.ModelViewer })));
 
 type CheckState = 'pass' | 'fail' | 'pending';
-interface Checks { fileType: CheckState; size: CheckState; magic: CheckState; geometry: CheckState }
-const NO_CHECKS: Checks = { fileType: 'pending', size: 'pending', magic: 'pending', geometry: 'pending' };
+interface Checks {
+  fileType: CheckState;
+  size: CheckState;
+  magic: CheckState;
+  geometry: CheckState;
+  supported: CheckState;
+}
+const NO_CHECKS: Checks = {
+  fileType: 'pending',
+  size: 'pending',
+  magic: 'pending',
+  geometry: 'pending',
+  supported: 'pending',
+};
+const PASS_CHECKS: Checks = {
+  fileType: 'pass',
+  size: 'pass',
+  magic: 'pass',
+  geometry: 'pass',
+  supported: 'pass',
+};
 
 const OPERATIONS: Array<{ value: TransformDescriptor['type']; label: string }> = [
   { value: 'scale', label: 'Scale' },
@@ -34,42 +51,105 @@ function defaultTransform(type: TransformDescriptor['type']): TransformDescripto
   return { type: 'custom-matrix', matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 }
 
+function transformIsFinite(transform: TransformDescriptor): boolean {
+  const values =
+    transform.type === 'scale'
+      ? transform.scale
+      : transform.type === 'translate'
+        ? transform.translate
+        : transform.type === 'rotate'
+          ? [transform.rotate?.x, transform.rotate?.y, transform.rotate?.z]
+          : transform.matrix;
+  return Boolean(values?.length) && values!.every((value) => Number.isFinite(value));
+}
+
 /**
- * GLB Workspace in the export language: 3D viewport card + dashed
- * upload card on the left, asset telemetry + processing operation on
- * the right. Only the real vertex-transform operations are offered;
- * telemetry is parsed from the actual file, or an honest "—".
+ * Stage 1 — Upload.
+ *
+ * The parsed GLB scene and packed vertices are held internally only.
+ * No canvas, thumbnail, or original-model preview is rendered here;
+ * the first visualization is the distributed reconstruction reveal.
  */
 export function ModelPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const model = useQubro((s) => s.model);
   const setModel = useQubro((s) => s.setModel);
   const transform = useQubro((s) => s.transform);
   const setTransform = useQubro((s) => s.setTransform);
   const resourceMode = useQubro((s) => s.resourceMode);
+  const workflowSettings = useQubro((s) => s.workflowSettings);
+  const setWorkflowSettings = useQubro((s) => s.setWorkflowSettings);
+  const session = useQubro((s) => s.session);
+  const hostToken = useQubro((s) => s.hostToken);
+  const tasks = useQubro((s) => s.tasks);
   const setSession = useQubro((s) => s.setSession);
   const addActivity = useQubro((s) => s.addActivity);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [checks, setChecks] = useState<Checks>(model ? { fileType: 'pass', size: 'pass', magic: 'pass', geometry: 'pass' } : NO_CHECKS);
-  const [showAfter, setShowAfter] = useState(searchParams.get('view') === 'after');
-  const [wireframe, setWireframe] = useState(false);
-  const [showBounds, setShowBounds] = useState(false);
+  const [uploadInfo, setUploadInfo] = useState<{ name: string; sizeBytes: number; status: string } | null>(
+    model ? { name: model.name, sizeBytes: model.sizeBytes, status: 'Validated · held internally' } : null,
+  );
+  const [checks, setChecks] = useState<Checks>(model ? PASS_CHECKS : NO_CHECKS);
   const fileRef = useRef<HTMLInputElement>(null);
   const uploadSeqRef = useRef(0);
 
-  const createSession = useMutation({
-    mutationFn: () =>
-      api.createSession({
+  const unsupportedFeatures = model?.stats.unsupportedFeatures ?? [];
+  const canCreate = Boolean(model && unsupportedFeatures.length === 0 && transformIsFinite(transform));
+
+  async function resetExistingSession() {
+    const state = useQubro.getState();
+    if (!state.session) return;
+    const oldSession = state.session;
+    if (state.hostToken) {
+      try {
+        await api.revokeSession(oldSession.id, state.hostToken);
+        addActivity('session:ended', `Session ${oldSession.code} ended because the model changed`);
+      } catch {
+        setWarning(
+          `The previous session ${oldSession.code} could not be revoked from this browser; it will stop accepting devices when it expires.`,
+        );
+      }
+    }
+    setSession(null, null);
+  }
+
+  const createWorkflow = useMutation({
+    mutationFn: async () => {
+      if (!model) throw new Error('Upload a GLB model before creating the workflow.');
+      if (unsupportedFeatures.length > 0) {
+        throw new Error(`This GLB uses unsupported features: ${unsupportedFeatures.join('; ')}`);
+      }
+      if (!transformIsFinite(transform)) {
+        throw new Error('The selected processing operation contains an invalid numeric value.');
+      }
+
+      // Re-entering CREATE for the same model/session returns to the QR
+      // stage instead of minting duplicate sessions. Workflow settings
+      // remain editable until the first task exists.
+      if (session && hostToken) {
+        if (tasks.length > 0) return { session, existing: true, tab: model.transformedVertices ? 'results' : 'live' };
+        const updated = await api.updateWorkflowConfig(session.id, workflowSettings, hostToken);
+        setSession(updated, undefined, undefined, useQubro.getState().joinUrl);
+        return { session: updated, existing: true, tab: 'pairing' };
+      }
+
+      const res = await api.createSession({
         resourceMode,
-        ...(model ? { modelName: model.name, vertexCount: model.stats.vertices, transform } : {}),
-      }),
-    onSuccess: (res) => {
+        modelName: model.name,
+        vertexCount: model.stats.vertices,
+        transform,
+        minimumNodes: workflowSettings.minimumNodes,
+        preparationSeconds: workflowSettings.preparationSeconds,
+      });
       setSession(res.session, res.joinToken, res.hostToken, res.joinUrl);
-      addActivity('session:created', `Session ${res.session.code} created`);
-      navigate(`/dashboard/session/${res.session.id}?tab=pairing`);
+      addActivity('session:created', `Session ${res.session.code} created for ${model.name}`);
+      return { session: res.session, existing: false, tab: 'pairing' };
+    },
+    onSuccess: ({ session: created, tab }) => {
+      setError(null);
+      navigate(`/dashboard/session/${created.id}?tab=${tab}`);
     },
     onError: (e) => setError(e instanceof ApiError ? e.message : (e as Error).message),
   });
@@ -77,21 +157,51 @@ export function ModelPage() {
   async function handleBuffer(name: string, sizeBytes: number, buffer: ArrayBuffer) {
     const uploadSeq = ++uploadSeqRef.current;
     setError(null);
+    setWarning(null);
     setLoading(true);
+    setUploadInfo({ name, sizeBytes, status: 'Validating GLB…' });
     const magicOk = isGlbMagic(buffer);
-    setChecks((c) => ({ ...c, magic: magicOk ? 'pass' : 'fail', geometry: 'pending' }));
+    setChecks((c) => ({ ...c, magic: magicOk ? 'pass' : 'fail', geometry: 'pending', supported: 'pending' }));
     try {
       const parsed = await parseGlb(buffer);
       if (uploadSeq !== uploadSeqRef.current) return;
+      await resetExistingSession();
       const previous = useQubro.getState().model;
       if (previous) URL.revokeObjectURL(previous.objectUrl);
       const objectUrl = URL.createObjectURL(new Blob([buffer], { type: 'model/gltf-binary' }));
-      setModel({ name, sizeBytes, stats: parsed.stats, vertices: parsed.vertices, objectUrl, transformedVertices: null, comparison: null });
-      setChecks({ fileType: 'pass', size: 'pass', magic: 'pass', geometry: 'pass' });
-      setShowAfter(false);
+      setModel({
+        name,
+        sizeBytes,
+        stats: parsed.stats,
+        vertices: parsed.vertices,
+        scene: parsed.scene,
+        geometryLayout: parsed.geometryLayout,
+        objectUrl,
+        transformedVertices: null,
+        comparison: null,
+      });
+      const unsupported = parsed.stats.unsupportedFeatures ?? [];
+      setChecks({
+        fileType: 'pass',
+        size: 'pass',
+        magic: 'pass',
+        geometry: 'pass',
+        supported: unsupported.length ? 'fail' : 'pass',
+      });
+      setUploadInfo({
+        name,
+        sizeBytes,
+        status: unsupported.length
+          ? 'Parsed · unsupported features must be resolved'
+          : 'Validated · held internally, preview hidden',
+      });
+      if (unsupported.length) {
+        setError(`Unsupported GLB features detected: ${unsupported.join('; ')}`);
+      }
     } catch (e) {
       if (uploadSeq !== uploadSeqRef.current) return;
-      setChecks((c) => ({ ...c, geometry: 'fail' }));
+      setChecks((c) => ({ ...c, geometry: 'fail', supported: 'pending' }));
+      setUploadInfo({ name, sizeBytes, status: 'Validation failed' });
       setError(e instanceof GlbError ? e.message : `Failed to parse GLB: ${(e as Error).message}`);
     } finally {
       if (uploadSeq === uploadSeqRef.current) setLoading(false);
@@ -100,11 +210,13 @@ export function ModelPage() {
 
   async function handleFile(file: File) {
     const err = validateGlbFile(file);
+    setUploadInfo({ name: file.name, sizeBytes: file.size, status: err ? 'Validation failed' : 'Reading file…' });
     setChecks({
       fileType: /\.glb$/i.test(file.name) ? 'pass' : 'fail',
       size: file.size <= 50 * 1024 * 1024 ? 'pass' : 'fail',
       magic: 'pending',
       geometry: 'pending',
+      supported: 'pending',
     });
     if (err) {
       setError(err);
@@ -116,15 +228,19 @@ export function ModelPage() {
 
   function loadDemoModel() {
     const buf = makeTestGlb();
-    setChecks({ fileType: 'pass', size: 'pass', magic: 'pending', geometry: 'pending' });
+    setChecks({ fileType: 'pass', size: 'pass', magic: 'pending', geometry: 'pending', supported: 'pending' });
     void handleBuffer('demo-triangle.glb', buf.byteLength, buf);
   }
 
-  function runLocalBaseline() {
-    if (!model) return;
-    const out = transformVertices(model.vertices, transform);
-    useQubro.getState().setTransformed(out, null);
-    setShowAfter(true);
+  async function removeModel() {
+    uploadSeqRef.current += 1;
+    await resetExistingSession();
+    const previous = useQubro.getState().model;
+    if (previous) URL.revokeObjectURL(previous.objectUrl);
+    setModel(null);
+    setUploadInfo(null);
+    setChecks(NO_CHECKS);
+    setError(null);
   }
 
   const t = transform;
@@ -133,6 +249,7 @@ export function ModelPage() {
     ['Size under 50 MB', checks.size],
     ['Valid glTF magic bytes', checks.magic],
     ['Parseable geometry', checks.geometry],
+    ['Supported reconstruction subset', checks.supported],
   ];
   const telemetry: Array<[string, string]> = [
     ['FILE SIZE', model ? formatBytes(model.sizeBytes) : '—'],
@@ -143,21 +260,8 @@ export function ModelPage() {
     ['TEXTURES', model ? String(model.stats.textures) : '—'],
     ['MATERIALS', model ? String(model.stats.materials) : '—'],
     ['ANIMATIONS', model ? String(model.stats.animations) : '—'],
+    ['UNSUPPORTED', model ? (unsupportedFeatures.length ? `${unsupportedFeatures.length} feature(s)` : 'None detected') : '—'],
   ];
-
-  const viewToggle = (label: string, active: boolean, onClick: () => void) => (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        'rounded-sm px-3 py-1.5 font-label text-label-md transition-colors duration-state-change',
-        active ? 'bg-surface-container text-on-surface shadow-sm' : 'text-on-surface-variant hover:text-on-surface',
-      )}
-    >
-      {label}
-    </button>
-  );
 
   return (
     <div className="flex flex-col gap-gutter-lg">
@@ -165,69 +269,90 @@ export function ModelPage() {
         <div className="flex flex-col gap-gutter-xs">
           <h1 className="font-display text-display-lg-mobile text-on-surface">GLB Workspace</h1>
           <p className="font-body text-body-md text-on-surface-variant">
-            Upload a 3D GLB asset, inspect geometry, and configure distributed vertex transformation.
+            Upload a GLB, configure the distributed workflow, then CREATE a secure QR session. The model stays hidden until reconstruction.
           </p>
         </div>
         <MonoPill>{model ? `${model.name} · validated` : 'No model loaded'}</MonoPill>
       </header>
+
+      <WorkflowStageRail current={model?.transformedVertices ? 5 : session ? 2 : 1} />
+
       {error && (
         <Alert tone="danger">
           {error}
-          <span className="mt-gutter-xs block font-mono text-mono-sm text-on-surface-variant">Invalid files are rejected before upload — only binary .GLB is accepted.</span>
+          <span className="mt-gutter-xs block font-mono text-mono-sm text-on-surface-variant">
+            Invalid or unsupported files are rejected before distributed processing — only supported binary .GLB geometry is accepted.
+          </span>
         </Alert>
       )}
+      {warning && <Alert tone="warning">{warning}</Alert>}
 
       <div className="grid flex-1 grid-cols-1 gap-gutter-lg lg:grid-cols-12">
-        {/* Left: viewport + upload */}
         <section className="flex flex-col gap-gutter-md lg:col-span-8">
-          <div className="flex min-h-[440px] flex-1 flex-col justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
+          <div
+            data-testid="model-hidden-waiting"
+            className="flex min-h-[360px] flex-1 flex-col justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg"
+          >
             <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
               <div className="flex min-w-0 items-center gap-gutter-sm">
-                <SectionPill>3D Viewport</SectionPill>
-                <span className="truncate font-mono text-mono-md text-on-surface">{model?.name ?? 'No model loaded'}</span>
+                <SectionPill>Stage 1 · Upload</SectionPill>
+                <span className="truncate font-mono text-mono-md text-on-surface">{uploadInfo?.name ?? 'No model loaded'}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-gutter-xs rounded-lg border border-outline-variant bg-surface-container-low p-gutter-xs">
-                {viewToggle('Wireframe', wireframe, () => setWireframe(true))}
-                {viewToggle('Shaded', !wireframe, () => setWireframe(false))}
-                {viewToggle('Bounds', showBounds, () => setShowBounds((b) => !b))}
-                {model?.transformedVertices && (
-                  <>
-                    {viewToggle('Before', !showAfter, () => setShowAfter(false))}
-                    {viewToggle('After', showAfter, () => setShowAfter(true))}
-                  </>
-                )}
-              </div>
+              <MonoPill>{uploadInfo?.status ?? 'Waiting for GLB'}</MonoPill>
             </div>
 
-            <div className="relative flex flex-1 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-low p-gutter-md">
-              {model ? (
-                <div className="w-full">
-                  <Suspense fallback={<div className="flex h-[440px] items-center justify-center font-body text-body-sm text-on-surface-variant">Loading 3D viewer…</div>}>
-                    <ModelViewer url={model.objectUrl} transformedVertices={model.transformedVertices} showTransformed={showAfter} wireframe={wireframe} showBounds={showBounds} height={440} />
-                  </Suspense>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-gutter-md text-center">
-                  <svg viewBox="0 0 100 80" className="h-24 w-32" aria-hidden="true">
-                    <polygon points="50,10 82,28 82,58 50,74 18,58 18,28" fill="none" stroke="#A1A1AA" strokeWidth="2" strokeDasharray="4 4" />
-                    <polyline points="18,28 50,44 82,28" fill="none" stroke="#A1A1AA" strokeWidth="1.5" />
-                    <line x1="50" y1="44" x2="50" y2="74" stroke="#A1A1AA" strokeWidth="1.5" />
-                  </svg>
-                  <p className="font-body text-body-sm text-on-surface-variant">No model loaded — upload a .GLB file below.</p>
-                </div>
-              )}
-              {model && showBounds && (
-                <span className="absolute left-4 top-3 rounded-full border border-outline-variant bg-surface-container px-2.5 py-1 font-mono text-mono-sm tabular-nums text-on-surface">
-                  Bounds {model.stats.boundingBox.size.map((n) => n.toFixed(2)).join(' × ')}
-                </span>
+            <div className="flex flex-1 flex-col items-center justify-center gap-gutter-md rounded-lg border border-dashed border-outline-variant bg-surface-container-low p-gutter-lg text-center">
+              <span className="flex h-14 w-14 items-center justify-center rounded-lg border border-outline-variant bg-surface-container text-on-surface-variant">
+                <Icon name={model ? 'check_circle' : 'upload_file'} className="text-[28px]" />
+              </span>
+              <div className="flex max-w-xl flex-col gap-gutter-xs">
+                <p className="font-title text-title-md text-on-surface">
+                  {model ? 'Model held internally — preview hidden' : 'Visualization intentionally hidden'}
+                </p>
+                <p className="font-body text-body-sm text-on-surface-variant">
+                  {model
+                    ? 'QUBRO has parsed the geometry, hierarchy, materials, and vertex layout, but will not display the original model. The first visual is the top-to-bottom reconstruction after connected nodes return validated results.'
+                    : 'Upload a supported GLB to begin. QUBRO validates and stores the parsed scene internally without rendering an original-model preview.'}
+                </p>
+              </div>
+              {uploadInfo && (
+                <dl className="grid w-full max-w-xl grid-cols-1 gap-gutter-sm text-left sm:grid-cols-3">
+                  {[
+                    ['Filename', uploadInfo.name],
+                    ['Size', formatBytes(uploadInfo.sizeBytes)],
+                    ['Status', uploadInfo.status],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg border border-outline-variant bg-surface-container px-3 py-2.5">
+                      <dt className="font-label text-label-sm uppercase text-on-surface-variant">{label}</dt>
+                      <dd className="mt-1 break-words font-mono text-mono-sm text-on-surface">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
               )}
               {model && (
-                <span className="absolute bottom-3 left-4 font-mono text-mono-sm uppercase text-on-surface-variant">Orbit: Drag · Zoom: Scroll</span>
+                <div className="flex flex-wrap justify-center gap-gutter-sm">
+                  <Button variant="secondary" onClick={() => fileRef.current?.click()} disabled={loading}>
+                    Replace model
+                  </Button>
+                  <Button variant="outline" onClick={() => void removeModel()} disabled={loading}>
+                    Remove model
+                  </Button>
+                  {model.transformedVertices && session && (
+                    <Button asChild>
+                      <Link to={`/dashboard/session/${session.id}?tab=results`}>
+                        <Icon name="view_in_ar" className="text-[18px]" /> Open interactive 3D viewer
+                      </Link>
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
+
+            <p className="font-body text-body-sm text-on-surface-variant">
+              Supported subset: static triangle meshes with VEC3 positions. Hierarchy, indexed/shared geometry, materials, textures, UVs, and normals are preserved during reconstruction. Skinned meshes, morph targets, animation-driven deformation, non-triangle primitives, Draco, and meshopt are detected and reported instead of being silently corrupted.
+            </p>
           </div>
 
-          {/* Upload (dashed panel) */}
           <div
             role="button"
             tabIndex={loading ? -1 : 0}
@@ -266,23 +391,15 @@ export function ModelPage() {
                 <Icon name={loading ? 'progress_activity' : 'upload_file'} className={cn('text-[22px]', loading && 'animate-spin')} />
               </span>
               <div>
-                <p className="font-title text-title-sm text-on-surface">{loading ? 'Parsing GLB…' : 'Upload your 3D model'}</p>
+                <p className="font-title text-title-sm text-on-surface">{loading ? 'Validating GLB…' : model ? 'Replace your 3D model' : 'Upload your 3D model'}</p>
                 <p className="font-body text-body-sm text-on-surface-variant">Drop a GLB file here or browse files. Binary glTF 2.0 up to 50 MB · validated locally.</p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-gutter-sm">
-              <Button
-                variant="secondary"
-                disabled={loading}
-                onClick={(e) => { e.stopPropagation(); fileRef.current?.click(); }}
-              >
+              <Button variant="secondary" disabled={loading} onClick={(e) => { e.stopPropagation(); fileRef.current?.click(); }}>
                 Browse Files
               </Button>
-              <Button
-                variant="outline"
-                disabled={loading}
-                onClick={(e) => { e.stopPropagation(); loadDemoModel(); }}
-              >
+              <Button variant="outline" disabled={loading} onClick={(e) => { e.stopPropagation(); loadDemoModel(); }}>
                 Load demo triangle
               </Button>
             </div>
@@ -290,7 +407,6 @@ export function ModelPage() {
           </div>
         </section>
 
-        {/* Right: telemetry + operation */}
         <aside className="flex flex-col justify-between gap-gutter-md rounded-lg border border-outline-variant bg-surface-container p-gutter-lg lg:col-span-4">
           <div className="flex flex-col gap-gutter-md">
             <SectionPill>Asset Telemetry</SectionPill>
@@ -302,9 +418,14 @@ export function ModelPage() {
                 </div>
               ))}
             </div>
+            {unsupportedFeatures.length > 0 && (
+              <Alert tone="danger">
+                Unsupported features: {unsupportedFeatures.join('; ')}. CREATE is disabled so QUBRO does not corrupt this model.
+              </Alert>
+            )}
             {model?.comparison && (
               <Alert tone={model.comparison.withinTolerance ? 'info' : 'danger'}>
-                Distributed vs local: max diff <span className="font-mono text-mono-sm">{model.comparison.maxDiff.toExponential(2)}</span> —{' '}
+                Distributed vs local validation: max diff <span className="font-mono text-mono-sm">{model.comparison.maxDiff.toExponential(2)}</span> —{' '}
                 {model.comparison.withinTolerance ? 'within 1e-5 tolerance ✓' : 'EXCEEDS tolerance — do not trust this run'}
               </Alert>
             )}
@@ -329,11 +450,7 @@ export function ModelPage() {
                       )}
                     >
                       <span className="font-title text-title-sm">{op.label}</span>
-                      {selected ? (
-                        <Icon name="check_circle" className="text-[18px]" />
-                      ) : (
-                        <span aria-hidden className="h-4 w-4 rounded-full border border-outline-variant" />
-                      )}
+                      {selected ? <Icon name="check_circle" className="text-[18px]" /> : <span aria-hidden className="h-4 w-4 rounded-full border border-outline-variant" />}
                     </button>
                   );
                 })}
@@ -385,13 +502,18 @@ export function ModelPage() {
           </div>
 
           <div className="flex flex-col gap-gutter-sm">
-            <Button size="lg" className="w-full" onClick={() => createSession.mutate()} disabled={!model || createSession.isPending}>
-              <Icon name="play_arrow" className="text-[18px]" /> {createSession.isPending ? 'Creating secure session...' : 'Start Processing'}
+            <Button size="lg" className="w-full" onClick={() => createWorkflow.mutate()} disabled={!canCreate || createWorkflow.isPending || loading}>
+              <Icon name="qr_code_2" className="text-[18px]" /> {createWorkflow.isPending ? 'Creating secure session...' : 'CREATE'}
             </Button>
-            {!model && <p className="text-center font-body text-body-sm text-on-surface-variant">Upload a GLB model to start processing.</p>}
-            <Button variant="outline" className="w-full" onClick={runLocalBaseline} disabled={!model}>
-              Run local baseline
-            </Button>
+            {!model && <p className="text-center font-body text-body-sm text-on-surface-variant">Upload a supported GLB model to create the QR workflow.</p>}
+            {model && unsupportedFeatures.length > 0 && (
+              <p className="text-center font-body text-body-sm text-on-surface-variant">Resolve the unsupported features above before CREATE.</p>
+            )}
+            {session && (
+              <p className="text-center font-body text-body-sm text-on-surface-variant">
+                Session {session.code} already exists for this model. CREATE returns to its QR/device stage.
+              </p>
+            )}
             <Link to="/dashboard" className="inline-flex items-center justify-center gap-gutter-xs font-label text-label-sm uppercase text-on-surface-variant transition-colors duration-state-change hover:text-on-surface">
               <Icon name="arrow_back" className="text-[14px]" /> Back to dashboard
             </Link>
@@ -399,7 +521,28 @@ export function ModelPage() {
         </aside>
       </div>
 
-      {/* Validation + scene graph, same panel language */}
+      <section aria-label="Workflow configuration" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
+        <div className="mb-gutter-md flex flex-wrap items-start justify-between gap-gutter-sm">
+          <div>
+            <SectionPill>Workflow Configuration</SectionPill>
+            <p className="mt-gutter-sm font-body text-body-sm text-on-surface-variant">
+              These values are stored with the backend session when you click CREATE and can be adjusted before processing starts.
+            </p>
+          </div>
+          <MonoPill>{workflowSettings.minimumNodes} node minimum · {workflowSettings.preparationSeconds}s preparation</MonoPill>
+        </div>
+        <WorkflowConfigControls
+          value={workflowSettings}
+          onChange={(value) => setWorkflowSettings(value)}
+          disabled={tasks.length > 0}
+        />
+        {tasks.length > 0 && (
+          <p className="mt-gutter-sm font-body text-body-sm text-on-surface-variant">
+            Workflow configuration is locked for this session because distributed tasks already exist.
+          </p>
+        )}
+      </section>
+
       <div className="grid grid-cols-1 gap-gutter-lg lg:grid-cols-2">
         <section aria-label="Validation checklist" className="rounded-lg border border-outline-variant bg-surface-container p-gutter-lg">
           <div className="flex items-center justify-between gap-gutter-sm">
@@ -429,7 +572,7 @@ export function ModelPage() {
               ? model.stats.hierarchy.length
                 ? model.stats.hierarchy.map((h, i) => <div key={i}>{h}</div>)
                 : 'No named nodes in this GLB.'
-              : 'Upload a GLB model to see its scene graph.'}
+              : 'Upload a GLB model to see its scene graph metadata.'}
           </div>
         </section>
       </div>

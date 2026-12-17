@@ -34,12 +34,13 @@ export function SelectItem({ className, children, ...props }: React.ComponentPro
 
 /** Slider: surface-container-high track, primary range + thumb (export palette). */
 export const Slider = React.forwardRef<React.ElementRef<typeof SliderPrimitive.Root>, React.ComponentPropsWithoutRef<typeof SliderPrimitive.Root>>(
-  ({ className, ...props }, ref) => (
+  ({ className, 'aria-label': ariaLabel, ...props }, ref) => (
     <SliderPrimitive.Root ref={ref} className={cn('relative flex h-5 w-full touch-none select-none items-center', className)} {...props}>
       <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-surface-container-high">
         <SliderPrimitive.Range className="absolute h-full bg-primary" />
       </SliderPrimitive.Track>
-      <SliderPrimitive.Thumb className="block h-4 w-4 rounded-full border border-outline-variant bg-surface-container shadow focus:outline-none" />
+      {/* The thumb carries role="slider", so the accessible name belongs on it, not the root. */}
+      <SliderPrimitive.Thumb aria-label={ariaLabel} className="block h-4 w-4 rounded-full border border-outline-variant bg-surface-container shadow focus:outline-none" />
     </SliderPrimitive.Root>
   ),
 );

@@ -110,6 +110,35 @@ export class TaskService {
     // writes previously left a pending task with payload {} that the
     // dispatcher would assign to a node.
     const withPayload = await this.prisma.$transaction(async (tx) => {
+      // SPEC-V5 minimum-node gate: the FIRST task of a session may only be
+      // created once at least `minimumNodes` nodes are connected
+      // (online/busy) — processing must not start below the configured
+      // minimum. Subsequent batches are never gated, so a node
+      // disconnecting mid-processing cannot block the remaining work, and
+      // minimumNodes=0 keeps the legacy queue-before-join behaviour.
+      // The session row lock (shared with the workflow-config PATCH)
+      // serializes this check against a concurrent config change or a
+      // concurrent first-task create.
+      await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${input.sessionId} FOR UPDATE`;
+      const fresh = await tx.session.findUnique({ where: { id: input.sessionId } });
+      if (!fresh) throw ApiError.notFound('session not found');
+      if (fresh.status !== 'active' || fresh.expiresAt.getTime() <= Date.now()) {
+        throw ApiError.gone('session has ended or expired');
+      }
+      if (fresh.minimumNodes > 0) {
+        const existingTasks = await tx.task.count({ where: { sessionId: input.sessionId } });
+        if (existingTasks === 0) {
+          const connectedNodes = await tx.node.count({
+            where: { sessionId: input.sessionId, status: { in: ['online', 'busy'] } },
+          });
+          if (connectedNodes < fresh.minimumNodes) {
+            throw ApiError.conflict(
+              `at least ${fresh.minimumNodes} connected node(s) required before processing ` +
+                `can start; ${connectedNodes} currently connected`,
+            );
+          }
+        }
+      }
       const task = await tx.task.create({
         data: {
           sessionId: input.sessionId,
