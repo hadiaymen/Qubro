@@ -74,7 +74,7 @@ export function DashboardPage() {
   }
 
   const completed = tasks.filter((t) => t.status === 'completed').length;
-  const pending = tasks.filter((t) => t.status === 'pending' || t.status === 'assigned' || t.status === 'processing').length;
+  const pending = tasks.filter((t) => t.status === 'pending' || t.status === 'requeued' || t.status === 'assigned' || t.status === 'processing').length;
   const failed = tasks.filter((t) => t.status === 'failed').length;
   const online = nodes.filter((n) => n.status !== 'offline').length;
   const busy = nodes.filter((n) => n.status === 'busy').length;

@@ -267,3 +267,14 @@ Backend/shared:
 - **PARTIALLY WORKING — Bundle size.** Three.js/chart chunks trigger Vite's
   large-chunk warning; the build succeeds, but further code-splitting would
   improve first load.
+- **PARTIALLY WORKING — Backend stop/results UI wiring.** The backend
+  stop-computation and durable-results endpoints are implemented and tested,
+  but the current frontend still uses full session revocation for its stop
+  control and socket-delivered results for reconstruction.
+- **PARTIALLY WORKING — Join-token model.** The QR join token is a shared
+  session secret; anyone holding it could spoof an existing device
+  fingerprint. A per-node secret would be a future API hardening step.
+- **PARTIALLY WORKING — Operational scaling.** List endpoints are
+  unpaginated, the activity log grows unbounded, CORS allows one exact
+  production origin, and transient socket disconnects requeue immediately
+  without a grace period (duplicate results are rejected).
