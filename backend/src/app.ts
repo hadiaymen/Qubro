@@ -58,6 +58,16 @@ export function createQubroServer(prisma: PrismaClient = getPrisma()): QubroServ
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  // Baseline security headers for a JSON API. Cache-Control: no-store
+  // matters most — session creation returns join/host tokens exactly once
+  // and they must never sit in a shared/browser cache.
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   app.use(
     cors({
       origin: env.frontendUrl,
@@ -96,7 +106,7 @@ export function createQubroServer(prisma: PrismaClient = getPrisma()): QubroServ
     prisma,
     services: { activity, nodes, tasks, sessions },
     emitter,
-    startBackground: () => startSweeper({ nodes, tasks, emitter }),
+    startBackground: () => startSweeper({ nodes, tasks, sessions, emitter }),
     close: async () => {
       tasks.shutdown();
       await new Promise<void>((resolve) => gateway.io.close(() => resolve()));

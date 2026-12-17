@@ -1,4 +1,4 @@
-# QUBRO — Democratizing Compute via the Browser
+# QUBRO — Your Network Is Your Supercomputer.
 
 Browser-based distributed computing platform. Upload a GLB 3D model in the
 browser, generate a QR code, connect smartphones as compute nodes, distribute
@@ -33,7 +33,8 @@ npm run dev:frontend        # frontend on :5173
 
 ## Docs
 
-- `SPEC.md` — full specification (authority)
+- `SPEC-V2.md` — current specification (authority)
+- `SPEC.md` — original specification
 - `PLAN.md` — implementation plan
 - `ARCHITECTURE.md` — system architecture
 - `DEPLOYMENT.md` — deployment guide

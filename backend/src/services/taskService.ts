@@ -1,7 +1,9 @@
 import type { PrismaClient, Task } from '@prisma/client';
 import {
   SocketEvents,
+  base64ToFloat32,
   type Capabilities,
+  type SessionResultInfo,
   type TaskInfo,
   type TaskPayload,
   type TransformDescriptor,
@@ -33,6 +35,7 @@ export interface SubmitResultInput {
 }
 
 export function toTaskInfo(task: Task): TaskInfo {
+  const started = task.startedAt ?? task.assignedAt;
   return {
     id: task.id,
     sessionId: task.sessionId,
@@ -44,6 +47,14 @@ export function toTaskInfo(task: Task): TaskInfo {
     retryCount: task.retryCount,
     createdAt: task.createdAt.toISOString(),
     completedAt: task.completedAt?.toISOString() ?? null,
+    assignedAt: task.assignedAt?.toISOString() ?? null,
+    startedAt: task.startedAt?.toISOString() ?? null,
+    durationMs:
+      task.completedAt && started
+        ? Math.max(0, task.completedAt.getTime() - started.getTime())
+        : null,
+    lastError: task.lastError,
+    deadline: task.deadline?.toISOString() ?? null,
   };
 }
 
@@ -80,29 +91,50 @@ export class TaskService {
       throw ApiError.gone('session has ended or expired');
     }
 
-    const task = await this.prisma.task.create({
-      data: {
+    // The payload must actually contain vertexCount vertices. Without
+    // this check a malformed task (short/garbage data) is assigned to a
+    // node and result validation has nothing sound to compare against.
+    let inputVertices: Float32Array;
+    try {
+      inputVertices = base64ToFloat32(input.data);
+    } catch {
+      throw ApiError.badRequest('task data is not valid base64 Float32Array');
+    }
+    if (inputVertices.length !== input.vertexCount * 3) {
+      throw ApiError.badRequest(
+        `task data holds ${inputVertices.length / 3} vertices, expected ${input.vertexCount}`,
+      );
+    }
+
+    // Create + payload fill in one transaction: a crash between the two
+    // writes previously left a pending task with payload {} that the
+    // dispatcher would assign to a node.
+    const withPayload = await this.prisma.$transaction(async (tx) => {
+      const task = await tx.task.create({
+        data: {
+          sessionId: input.sessionId,
+          operation: input.operation ?? 'vertex-transform',
+          vertexOffset: input.vertexOffset,
+          vertexCount: input.vertexCount,
+          payload: {}, // filled below once the id exists
+          status: 'pending',
+        },
+      });
+      const payload: TaskPayload = {
+        taskId: task.id,
         sessionId: input.sessionId,
-        operation: input.operation ?? 'vertex-transform',
+        operation: 'vertex-transform',
         vertexOffset: input.vertexOffset,
         vertexCount: input.vertexCount,
-        payload: {}, // filled below once the id exists
-        status: 'pending',
-      },
+        transform: input.transform,
+        data: input.data,
+      };
+      return tx.task.update({
+        where: { id: task.id },
+        data: { payload: JSON.parse(JSON.stringify(payload)) },
+      });
     });
-    const payload: TaskPayload = {
-      taskId: task.id,
-      sessionId: input.sessionId,
-      operation: 'vertex-transform',
-      vertexOffset: input.vertexOffset,
-      vertexCount: input.vertexCount,
-      transform: input.transform,
-      data: input.data,
-    };
-    const withPayload = await this.prisma.task.update({
-      where: { id: task.id },
-      data: { payload: JSON.parse(JSON.stringify(payload)) },
-    });
+    const task = withPayload;
     await this.activity.log(
       input.sessionId,
       'task:created',
@@ -149,7 +181,11 @@ export class TaskService {
 
   private async dispatchPendingLocked(sessionId: string): Promise<void> {
     const session = await this.prisma.session.findUnique({ where: { id: sessionId } });
-    if (!session || session.status !== 'active') return;
+    // Never assign work in an ended/expired session (status may still be
+    // 'active' in the window before the expiry sweeper transitions it).
+    if (!session || session.status !== 'active' || session.expiresAt.getTime() <= Date.now()) {
+      return;
+    }
 
     const pending = await this.prisma.task.findMany({
       where: { sessionId, status: { in: ['pending', 'requeued'] } },
@@ -202,12 +238,13 @@ export class TaskService {
     // (possibly different) node, duplicate-executing the batch. The
     // conditional update lets exactly one dispatcher win; the losers see
     // count 0 and must not log, emit, or arm a timer for the task.
+    const assignedAt = new Date();
     const claimed = await this.prisma.task.updateMany({
       where: { id: task.id, status: { in: ['pending', 'requeued'] } },
-      data: { status: 'assigned', nodeId, deadline },
+      data: { status: 'assigned', nodeId, deadline, assignedAt },
     });
     if (claimed.count === 0) return false;
-    const updated: Task = { ...task, status: 'assigned', nodeId, deadline };
+    const updated: Task = { ...task, status: 'assigned', nodeId, deadline, assignedAt };
     await this.activity.log(
       task.sessionId,
       'task:assigned',
@@ -231,7 +268,12 @@ export class TaskService {
   private armAckTimer(taskId: string): void {
     this.clearAckTimer(taskId);
     // Read at arm time so tests/ops can tune it without a restart.
-    const timeoutMs = Number(process.env.TASK_ACK_TIMEOUT_MS ?? env.taskAckTimeoutMs);
+    // Clamp like env parsing: NaN/negative values must not arm a
+    // never-firing or hot-loop timer.
+    const raw = Number(process.env.TASK_ACK_TIMEOUT_MS ?? env.taskAckTimeoutMs);
+    const timeoutMs = Number.isFinite(raw)
+      ? Math.min(3_600_000, Math.max(10, raw))
+      : env.taskAckTimeoutMs;
     const timer = setTimeout(() => {
       void this.handleAckTimeout(taskId);
     }, timeoutMs);
@@ -297,6 +339,10 @@ export class TaskService {
     // still pending/requeued, or already assigned/processing to this node
     // (idempotent ack); exactly one claimant wins.
     const deadline = new Date(Date.now() + env.taskAckTimeoutMs);
+    // First claim stamps startedAt (execution-time measurement); an
+    // idempotent re-ack by the same node keeps the original stamp.
+    const startedAt = task.startedAt ?? new Date();
+    const assignedAt = task.assignedAt ?? startedAt;
     const claimed = await this.prisma.task.updateMany({
       where: {
         id: taskId,
@@ -305,7 +351,7 @@ export class TaskService {
           { status: { in: ['assigned', 'processing'] }, nodeId },
         ],
       },
-      data: { status: 'processing', nodeId, deadline },
+      data: { status: 'processing', nodeId, deadline, startedAt, assignedAt },
     });
     if (claimed.count === 0) {
       const fresh = await this.prisma.task.findUnique({ where: { id: taskId } });
@@ -313,7 +359,7 @@ export class TaskService {
       if (fresh?.status === 'failed') throw ApiError.conflict('task has failed');
       throw ApiError.conflict('task is assigned to another node');
     }
-    const updated: Task = { ...task, status: 'processing', nodeId, deadline };
+    const updated: Task = { ...task, status: 'processing', nodeId, deadline, startedAt, assignedAt };
     this.armAckTimer(taskId);
     await this.activity.log(task.sessionId, 'task:processing', `task ${taskId} claimed by node ${nodeId}`);
     this.emitter.toSession(task.sessionId, SocketEvents.taskProgress, {
@@ -324,15 +370,19 @@ export class TaskService {
 
   /** Progress ping from a node; first ping moves Assigned → Processing. */
   async recordProgress(taskId: string, nodeId: string, progress: number): Promise<void> {
+    if (!Number.isFinite(progress)) return;
     const task = await this.prisma.task.findUnique({ where: { id: taskId } });
     if (!task || task.nodeId !== nodeId) return;
     if (task.status === 'assigned') {
-      await this.prisma.task.update({ where: { id: taskId }, data: { status: 'processing' } });
+      await this.prisma.task.updateMany({
+        where: { id: taskId, status: 'assigned', nodeId },
+        data: { status: 'processing', startedAt: task.startedAt ?? new Date() },
+      });
     }
     this.emitter.toSession(task.sessionId, SocketEvents.taskProgress, {
       taskId,
       nodeId,
-      progress,
+      progress: Math.min(1, Math.max(0, progress)),
     });
   }
 
@@ -372,6 +422,21 @@ export class TaskService {
     });
 
     if (!validation.ok) {
+      // Conditional on the task still being this node's in-flight work:
+      // a concurrent timeout/disconnect/stop may already have moved it,
+      // and penalising/requeueing twice would burn retries.
+      const failedNodeIds = [...((task.failedNodeIds as string[] | null) ?? []), input.nodeId];
+      const marked = await this.prisma.task.updateMany({
+        where: { id: taskId, status: { in: ['assigned', 'processing'] }, nodeId: input.nodeId },
+        data: { failedNodeIds },
+      });
+      if (marked.count === 0) {
+        const after = await this.prisma.task.findUnique({ where: { id: taskId } });
+        if (after?.status === 'completed') {
+          throw ApiError.conflict('duplicate result: task already completed');
+        }
+        throw ApiError.conflict('task is no longer assigned to this node');
+      }
       await this.prisma.node.update({
         where: { id: input.nodeId },
         data: { tasksFailed: { increment: 1 } },
@@ -381,37 +446,55 @@ export class TaskService {
         'task:result-invalid',
         `task ${taskId} result rejected from node ${input.nodeId}: ${validation.reason}`,
       );
-      const failedNodeIds = [...((task.failedNodeIds as string[] | null) ?? []), input.nodeId];
-      const updated = await this.prisma.task.update({
-        where: { id: taskId },
-        data: { failedNodeIds },
-      });
+      const updated: Task = { ...task, failedNodeIds };
       await this.requeueOrFail(updated, `invalid result: ${validation.reason}`);
       const after = await this.prisma.task.findUnique({ where: { id: taskId } });
       return { task: toTaskInfo(after ?? updated), validated: false };
     }
 
     this.clearAckTimer(taskId);
-    const completed = await this.prisma.$transaction(async (tx) => {
-      await tx.taskResult.create({
-        data: {
-          taskId,
-          nodeId: input.nodeId,
-          checksum: input.checksum,
-          vertexCount: input.vertexCount,
-          data: input.data,
-          validated: true,
-        },
+    // Atomic completion: the conditional status transition runs first
+    // inside the transaction, so concurrent duplicate submissions (or a
+    // racing stop/timeout) produce exactly one completion; the loser
+    // gets a 409 instead of a unique-constraint 500, and tasksCompleted
+    // is incremented exactly once.
+    const completed = await this.prisma
+      .$transaction(async (tx) => {
+        const transitioned = await tx.task.updateMany({
+          where: {
+            id: taskId,
+            status: { in: ['assigned', 'processing'] },
+            nodeId: input.nodeId,
+          },
+          data: { status: 'completed', completedAt: new Date(), deadline: null },
+        });
+        if (transitioned.count === 0) {
+          throw ApiError.conflict('duplicate result: task already completed or reassigned');
+        }
+        await tx.taskResult.create({
+          data: {
+            taskId,
+            nodeId: input.nodeId,
+            checksum: input.checksum.toLowerCase(),
+            vertexCount: input.vertexCount,
+            data: input.data,
+            validated: true,
+          },
+        });
+        await tx.node.update({
+          where: { id: input.nodeId },
+          data: { tasksCompleted: { increment: 1 } },
+        });
+        const row = await tx.task.findUnique({ where: { id: taskId } });
+        if (!row) throw ApiError.notFound('task not found');
+        return row;
+      })
+      .catch((err: unknown) => {
+        if ((err as { code?: unknown } | null)?.code === 'P2002') {
+          throw ApiError.conflict('duplicate result: task already completed');
+        }
+        throw err;
       });
-      await tx.node.update({
-        where: { id: input.nodeId },
-        data: { tasksCompleted: { increment: 1 } },
-      });
-      return tx.task.update({
-        where: { id: taskId },
-        data: { status: 'completed', completedAt: new Date(), deadline: null },
-      });
-    });
     await this.activity.log(
       task.sessionId,
       'task:completed',
@@ -442,11 +525,24 @@ export class TaskService {
   async requeueOrFail(task: Task, reason: string): Promise<Task> {
     this.clearAckTimer(task.id);
     const retryCount = task.retryCount + 1;
+    // Conditional transition: only a task still assigned/processing at
+    // the snapshot retryCount may be requeued/failed. Ack-timeout,
+    // disconnect, invalid-result and stop paths race each other — and a
+    // result may complete the task in between — so an unconditional
+    // update could double-count retries or resurrect a completed task.
+    // The loser of the race returns the current row unchanged.
+    const guard = {
+      id: task.id,
+      status: { in: ['assigned', 'processing'] as Array<'assigned' | 'processing'> },
+      retryCount: task.retryCount,
+    };
     if (retryCount > env.maxTaskRetries) {
-      const failed = await this.prisma.task.update({
-        where: { id: task.id },
+      const transitioned = await this.prisma.task.updateMany({
+        where: guard,
         data: { status: 'failed', retryCount, nodeId: null, deadline: null, lastError: reason },
       });
+      const failed = await this.prisma.task.findUnique({ where: { id: task.id } });
+      if (transitioned.count === 0 || !failed) return failed ?? task;
       await this.activity.log(
         task.sessionId,
         'task:failed',
@@ -458,23 +554,39 @@ export class TaskService {
       });
       return failed;
     }
-    const requeued = await this.prisma.task.update({
-      where: { id: task.id },
+    // Status 'requeued' (spec: Reassigned), not 'pending': consumers can
+    // distinguish a first attempt from a reassignment. The dispatcher
+    // and claim path already accept both states.
+    const transitioned = await this.prisma.task.updateMany({
+      where: guard,
       data: {
-        status: 'pending',
+        status: 'requeued',
         retryCount,
         nodeId: null,
         deadline: null,
         lastError: reason,
       },
     });
+    if (transitioned.count === 0) {
+      return (await this.prisma.task.findUnique({ where: { id: task.id } })) ?? task;
+    }
     await this.activity.log(
       task.sessionId,
       'task:requeued',
       `task ${task.id} requeued (retry ${retryCount}/${env.maxTaskRetries}): ${reason}`,
     );
+    this.emitter.toSession(task.sessionId, SocketEvents.taskProgress, {
+      task: toTaskInfo({
+        ...task,
+        status: 'requeued',
+        retryCount,
+        nodeId: null,
+        deadline: null,
+        lastError: reason,
+      }),
+    });
     await this.dispatchPending(task.sessionId);
-    return (await this.prisma.task.findUnique({ where: { id: task.id } })) ?? requeued;
+    return (await this.prisma.task.findUnique({ where: { id: task.id } })) ?? task;
   }
 
   /**
@@ -489,6 +601,87 @@ export class TaskService {
       await this.requeueOrFail(task, reason);
     }
     return tasks.length;
+  }
+
+  /**
+   * Stop the computation without ending the session (SPEC-V2 Phase 3:
+   * start/stop a computation). Every unfinished task is failed with an
+   * honest reason; nodes stay connected and the host may start a new
+   * computation in the same session. Returns the cancelled count.
+   */
+  async cancelSessionTasks(sessionId: string, reason = 'computation stopped by host'): Promise<number> {
+    const unfinished = await this.prisma.task.findMany({
+      where: {
+        sessionId,
+        status: { in: ['pending', 'assigned', 'processing', 'requeued'] },
+      },
+    });
+    if (unfinished.length === 0) return 0;
+    const cancelled = await this.prisma.task.updateMany({
+      where: {
+        id: { in: unfinished.map((t) => t.id) },
+        status: { in: ['pending', 'assigned', 'processing', 'requeued'] },
+      },
+      data: { status: 'failed', nodeId: null, deadline: null, lastError: reason },
+    });
+    for (const task of unfinished) {
+      this.clearAckTimer(task.id);
+      this.emitter.toSession(sessionId, SocketEvents.taskProgress, {
+        task: toTaskInfo({ ...task, status: 'failed', nodeId: null, deadline: null, lastError: reason }),
+      });
+    }
+    await this.activity.log(
+      sessionId,
+      'session:stopped',
+      `computation stopped; ${cancelled.count} unfinished task(s) cancelled`,
+    );
+    this.emitter.toSession(sessionId, SocketEvents.sessionStopped, {
+      sessionId,
+      cancelledTasks: cancelled.count,
+      reason,
+    });
+    return cancelled.count;
+  }
+
+  /**
+   * Validated results for a session, in task order. Results are
+   * persisted (task_results) but previously had no read path, so a host
+   * page reload lost the reconstruction input.
+   */
+  async listResults(sessionId: string): Promise<SessionResultInfo[]> {
+    const results = await this.prisma.taskResult.findMany({
+      where: { task: { sessionId }, validated: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    return results.map((r) => ({
+      taskId: r.taskId,
+      nodeId: r.nodeId,
+      vertexCount: r.vertexCount,
+      checksum: r.checksum,
+      data: r.data,
+      validated: r.validated,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+
+  /**
+   * Requeue assigned/processing tasks whose deadline has passed. The
+   * in-memory ack timers cover the normal path; this DB-backed sweep
+   * covers server restarts (timers lost) and any missed timer, so a
+   * task can never sit assigned to a dead node forever. Conditional
+   * transitions in requeueOrFail make timer/sweep races safe.
+   */
+  async sweepOverdueTasks(now = new Date()): Promise<number> {
+    const overdue = await this.prisma.task.findMany({
+      where: {
+        status: { in: ['assigned', 'processing'] },
+        deadline: { lt: now },
+      },
+    });
+    for (const task of overdue) {
+      await this.requeueOrFail(task, 'acknowledgement/result timeout');
+    }
+    return overdue.length;
   }
 
   // ---- helpers ----

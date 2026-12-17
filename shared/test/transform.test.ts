@@ -10,6 +10,7 @@ import {
   checksumVertices,
   validateTaskResult,
   validateTransformDescriptor,
+  TASK_STATE_LABELS,
 } from '../src/index.js';
 import type { TaskPayload, TaskResult } from '../src/index.js';
 
@@ -78,6 +79,53 @@ check('custom identity', approx(transformVertices(new Float32Array([3, -2, 5]), 
 // descriptor validation
 check('descriptor validation ok', validateTransformDescriptor({ type: 'rotate', rotate: { x: 0, y: 0, z: 1 } }) === null);
 check('descriptor validation bad', validateTransformDescriptor({ type: 'scale', scale: [1, NaN, 1] }) !== null);
+
+// spec state-name mapping (SPEC-V2 Phase 6; wire values unchanged)
+check(
+  'TASK_STATE_LABELS maps to spec names',
+  TASK_STATE_LABELS.pending === 'Pending' &&
+    TASK_STATE_LABELS.assigned === 'Assigned' &&
+    TASK_STATE_LABELS.processing === 'Running' &&
+    TASK_STATE_LABELS.completed === 'Completed' &&
+    TASK_STATE_LABELS.failed === 'Failed' &&
+    TASK_STATE_LABELS.requeued === 'Reassigned',
+);
+// batching rejects non-integer args
+check('batching rejects fractional batch size', (() => { try { splitBatches(10, 2.5); return false; } catch { return true; } })());
+check('batching rejects fractional total', (() => { try { splitBatches(10.5, 2); return false; } catch { return true; } })());
+
+// validation hardening: NaN output, short task input, uppercase checksum
+{
+  const input = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3, 4]);
+  const transform = { type: 'scale', scale: [2, 3, 4] } as const;
+  const task: TaskPayload = {
+    taskId: 't2', sessionId: 's1', operation: 'vertex-transform',
+    vertexOffset: 0, vertexCount: 4, transform,
+    data: float32ToBase64(input),
+  };
+  const out = transformVertices(input, transform);
+  const nanOut = new Float32Array(out); nanOut[1] = NaN;
+  const nanResult: TaskResult = {
+    taskId: 't2', sessionId: 's1', nodeId: 'n1', vertexCount: 4,
+    checksum: await checksumVertices(nanOut), data: float32ToBase64(nanOut),
+  };
+  check('validateTaskResult rejects NaN output', (await validateTaskResult(task, nanResult)).ok === false);
+  const infOut = new Float32Array(out); infOut[0] = Infinity;
+  const infResult: TaskResult = {
+    taskId: 't2', sessionId: 's1', nodeId: 'n1', vertexCount: 4,
+    checksum: await checksumVertices(infOut), data: float32ToBase64(infOut),
+  };
+  check('validateTaskResult rejects Infinity output', (await validateTaskResult(task, infResult)).ok === false);
+  // Task payload shorter than the declared vertex count must not validate.
+  const shortTask: TaskPayload = { ...task, data: float32ToBase64(new Float32Array([1, 2, 3])) };
+  const anyResult: TaskResult = {
+    taskId: 't2', sessionId: 's1', nodeId: 'n1', vertexCount: 4,
+    checksum: await checksumVertices(out), data: float32ToBase64(out),
+  };
+  check('validateTaskResult rejects short task input', (await validateTaskResult(shortTask, anyResult)).ok === false);
+  const upper: TaskResult = { ...anyResult, checksum: anyResult.checksum.toUpperCase() };
+  check('validateTaskResult accepts uppercase checksum', (await validateTaskResult(task, upper)).ok === true);
+}
 
 if (failures > 0) { console.error(`\n${failures} FAILURES`); process.exit(1); }
 console.log('\nAll shared checks passed.');

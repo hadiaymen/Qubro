@@ -5,7 +5,7 @@ import { validateGlbFile, parseGlb, GlbError, makeTestGlb, isGlbMagic } from '..
 import { useQubro } from '../store/qubro';
 import { api, ApiError } from '../services/api';
 import { Button } from '../components/ui/button';
-import { Alert, Input, Label, Progress } from '../components/ui/primitives';
+import { Alert, Input, Label } from '../components/ui/primitives';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select-slider';
 import { Slider } from '../components/ui/select-slider';
 import { MonoPill, SectionPill } from '../components/common/AppShell';
@@ -80,6 +80,8 @@ export function ModelPage() {
     setChecks((c) => ({ ...c, magic: magicOk ? 'pass' : 'fail', geometry: 'pending' }));
     try {
       const parsed = await parseGlb(buffer);
+      const previous = useQubro.getState().model;
+      if (previous) URL.revokeObjectURL(previous.objectUrl);
       const objectUrl = URL.createObjectURL(new Blob([buffer], { type: 'model/gltf-binary' }));
       setModel({ name, sizeBytes, stats: parsed.stats, vertices: parsed.vertices, objectUrl, transformedVertices: null, comparison: null });
       setChecks({ fileType: 'pass', size: 'pass', magic: 'pass', geometry: 'pass' });
@@ -236,7 +238,7 @@ export function ModelPage() {
             <input
               ref={fileRef}
               type="file"
-              accept=".glb,.gltf,model/gltf-binary"
+              accept=".glb,model/gltf-binary"
               className="hidden"
               aria-label="Choose GLB file"
               onClick={(e) => e.stopPropagation()}
@@ -271,7 +273,7 @@ export function ModelPage() {
                 Load demo triangle
               </Button>
             </div>
-            {loading && <Progress value={66} className="w-full" aria-label="Parsing progress" />}
+            {loading && <p className="w-full font-body text-body-sm text-secondary-text" role="status">Parsing locally — large models can take a few seconds.</p>}
           </div>
         </section>
 
@@ -357,9 +359,9 @@ export function ModelPage() {
                   {t.type === 'custom-matrix' && (
                     <>
                       <Label>Matrix (16 numbers, column-major, comma-separated)</Label>
-                      <Input className="font-mono text-mono-sm" defaultValue={(t.matrix ?? []).join(', ')} onBlur={(e) => {
+                      <Input key={(t.matrix ?? []).join(',')} className="font-mono text-mono-sm" defaultValue={(t.matrix ?? []).join(', ')} onBlur={(e) => {
                         const nums = e.target.value.split(',').map((s) => Number(s.trim()));
-                        if (nums.length === 16 && nums.every(Number.isFinite)) setTransform({ type: 'custom-matrix', matrix: nums });
+                        if (nums.length === 16 && nums.every(Number.isFinite)) { setError(null); setTransform({ type: 'custom-matrix', matrix: nums }); }
                         else setError('Custom matrix needs exactly 16 finite numbers.');
                       }} />
                     </>

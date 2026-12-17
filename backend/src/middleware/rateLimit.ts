@@ -36,6 +36,22 @@ export function createSessionRateLimit(): RateLimitRequestHandler {
   });
 }
 
+/**
+ * Stricter per-IP limit for unauthenticated session creation
+ * (RATE_LIMIT_CREATE_MAX per window, default 60/min).
+ */
+export function createSessionCreateRateLimit(): RateLimitRequestHandler {
+  return rateLimit({
+    windowMs: env.rateLimitWindowMs,
+    max: env.rateLimitCreateMax,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      error: { code: 'rate_limited', message: 'too many sessions created from this IP' },
+    },
+  });
+}
+
 /** Simple fixed-window limiter for Socket.IO events (per socket). */
 export class SocketRateLimiter {
   private counts = new Map<string, { windowStart: number; count: number }>();

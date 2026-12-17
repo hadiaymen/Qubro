@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { NodeInfo, TaskInfo } from '@qubro/shared';
 import {
   overallThroughput, throughputSeries, workloadByNode, workloadDistribution,
@@ -55,6 +57,29 @@ describe('dashboard charts derive from real task state only', () => {
       nodes,
     );
     expect(rows).toEqual([{ node: 'Phone A', vertices: 500, tasks: 2 }]);
+  });
+});
+
+describe('binding palette tokens (SPEC-V2 / Stitch 5004728373382669745)', () => {
+  it('index.css carries the exact v2 charcoal tokens', () => {
+    const css = readFileSync(join(process.cwd(), 'src/styles/index.css'), 'utf8').toLowerCase();
+    for (const token of [
+      '--color-main-bg: #252525',
+      '--color-primary-panel: #303030',
+      '--color-secondary-panel: #383838',
+      '--color-panel-highlight: #454545',
+      '--color-primary-border: #f0f0f0',
+      '--color-secondary-border: #d5d5d5',
+      '--color-primary-text: #f5f5f5',
+      '--color-secondary-text: #b8b8b8',
+      '--color-muted-text: #858585',
+    ]) {
+      expect(css).toContain(token);
+    }
+    // No leftover violet/teal spec-v1 palette.
+    expect(css).not.toContain('#080b12');
+    expect(css).not.toContain('#8b7cff');
+    expect(css).not.toContain('#45d6c5');
   });
 });
 

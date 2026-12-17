@@ -42,6 +42,7 @@
     "vitest": "^4.0.6"
   },
   "name": "@qubro/frontend",
+  "description": "Qubro — Your Network Is Your Supercomputer.",
   "private": true,
   "scripts": {
     "build": "tsc -b && vite build",

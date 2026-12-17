@@ -107,12 +107,42 @@ export const useQubro = create<QubroState>()((set) => ({
   setSocketStatus: (socketStatus) => set({ socketStatus }),
   setSession: (session, joinToken, hostToken) =>
     set((s) => {
+      if (!session) {
+        // Revoked/ended: clear tokens AND session-scoped state. (Previously
+        // `joinToken ?? s.joinToken` kept the old tokens, so a revoked
+        // session page stayed "authed" and kept rendering its QR join link,
+        // and the dashboard kept showing the dead session's nodes/tasks.)
+        saveStoredTokens(null);
+        return {
+          session: null,
+          joinToken: null,
+          hostToken: null,
+          nodes: [],
+          tasks: [],
+          taskPayloads: {},
+          results: {},
+          model: s.model ? { ...s.model, transformedVertices: null, comparison: null } : null,
+        };
+      }
       // Tokens not passed in are preserved (e.g. refetching session data).
       const jt = joinToken ?? s.joinToken;
       const ht = hostToken ?? s.hostToken;
-      if (session && jt && ht) saveStoredTokens({ sessionId: session.id, joinToken: jt, hostToken: ht });
-      else if (!session) saveStoredTokens(null);
-      return { session, joinToken: jt, hostToken: ht };
+      if (jt && ht) saveStoredTokens({ sessionId: session.id, joinToken: jt, hostToken: ht });
+      // A different session must not inherit the previous session's nodes,
+      // tasks, payloads, results or reconstructed output — otherwise the
+      // dashboard/results present stale state as the new session's.
+      const changed = s.session !== null && s.session.id !== session.id;
+      if (!changed) return { session, joinToken: jt, hostToken: ht };
+      return {
+        session,
+        joinToken: jt,
+        hostToken: ht,
+        nodes: [],
+        tasks: [],
+        taskPayloads: {},
+        results: {},
+        model: s.model ? { ...s.model, transformedVertices: null, comparison: null } : null,
+      };
     }),
   setNodes: (nodes) => set({ nodes }),
   upsertNode: (node) =>

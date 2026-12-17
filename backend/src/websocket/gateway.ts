@@ -3,7 +3,14 @@ import { Server, type Socket } from 'socket.io';
 import type { PrismaClient } from '@prisma/client';
 import { SocketEvents } from '@qubro/shared';
 import { env } from '../config/env.js';
+import { ApiError } from '../middleware/errors.js';
 import { SocketRateLimiter } from '../middleware/rateLimit.js';
+import {
+  socketClaimSchema,
+  socketHeartbeatSchema,
+  socketProgressSchema,
+  socketSubmitResultSchema,
+} from '../middleware/validation.js';
 import { verifyToken } from '../utils/tokens.js';
 import type { ActivityService } from '../services/activity.js';
 import type { Emitter } from '../services/emitter.js';
@@ -61,6 +68,14 @@ export function createGateway(
 
   io.use(async (socket, next) => {
     try {
+      // Origin validation (SPEC-V2 Phase 8): the CORS option only sets
+      // headers on polling requests; a browser WebSocket upgrade from a
+      // foreign origin must be rejected explicitly. Non-browser clients
+      // send no Origin and are authenticated by token below.
+      const origin = socket.handshake.headers.origin;
+      if (origin && origin.replace(/\/+$/, '') !== env.frontendUrl) {
+        return next(new Error('unauthorized: origin not allowed'));
+      }
       const auth = socket.handshake.auth as {
         joinToken?: string;
         nodeId?: string;
@@ -126,8 +141,14 @@ export function createGateway(
           return;
         }
         Promise.resolve(handler(payload)).catch((err: unknown) => {
-          const message = err instanceof Error ? err.message : 'internal error';
-          socket.emit('error', { code: 'socket_error', message });
+          // Only typed API errors expose their message; internal errors
+          // (Prisma, etc.) are logged server-side, never leaked.
+          if (err instanceof ApiError) {
+            socket.emit('error', { code: err.code, message: err.message });
+          } else {
+            console.error('[qubro] socket handler failed', err);
+            socket.emit('error', { code: 'socket_error', message: 'internal error' });
+          }
         });
       };
 
@@ -148,52 +169,61 @@ export function createGateway(
 
       socket.on(
         SocketEvents.heartbeat,
-        guarded(async (payload: { latencyMs?: number } | undefined) => {
-          if (typeof payload?.latencyMs === 'number') {
-            deps.nodes.recordLatency(nodeId, payload.latencyMs);
+        guarded(async (payload: unknown) => {
+          const parsed = socketHeartbeatSchema.safeParse(payload);
+          if (!parsed.success) throw ApiError.badRequest('invalid heartbeat payload');
+          if (typeof parsed.data?.latencyMs === 'number') {
+            deps.nodes.recordLatency(nodeId, parsed.data.latencyMs);
           }
-          await deps.nodes.heartbeat(nodeId);
+          const { cameOnline } = await deps.nodes.heartbeat(nodeId);
           socket.emit('node:heartbeat:ack', { at: new Date().toISOString() });
+          if (cameOnline) await deps.tasks.dispatchPending(data.sessionId);
         }),
       );
 
       socket.on(
         SocketEvents.claimTask,
-        guarded(async (payload: { taskId: string; joinToken: string }) => {
-          const result = await deps.tasks.claimTask(payload.taskId, nodeId, payload.joinToken);
-          socket.emit(SocketEvents.taskAssigned, {
-            task: result.payload,
-            deadline: null,
+        guarded(async (payload: unknown) => {
+          const parsed = socketClaimSchema.safeParse(payload);
+          if (!parsed.success) throw ApiError.badRequest('invalid claim payload');
+          const result = await deps.tasks.claimTask(
+            parsed.data.taskId,
+            nodeId,
+            parsed.data.joinToken,
+          );
+          socket.emit(SocketEvents.taskClaimed, {
+            task: result.task,
+            payload: result.payload,
+            deadline: result.task.deadline ?? null,
           });
         }),
       );
 
       socket.on(
         SocketEvents.submitResult,
-        guarded(
-          async (payload: {
-            taskId: string;
-            joinToken: string;
-            vertexCount: number;
-            checksum: string;
-            data: string;
-          }) => {
-            const result = await deps.tasks.submitResult(payload.taskId, {
-              nodeId,
-              joinToken: payload.joinToken,
-              vertexCount: payload.vertexCount,
-              checksum: payload.checksum,
-              data: payload.data,
-            });
-            socket.emit('task:result:ack', result);
-          },
-        ),
+        guarded(async (payload: unknown) => {
+          // Validate shape first: a malformed payload is a client error,
+          // not an "invalid result" that penalises the node and requeues
+          // the task.
+          const parsed = socketSubmitResultSchema.safeParse(payload);
+          if (!parsed.success) throw ApiError.badRequest('invalid result payload');
+          const result = await deps.tasks.submitResult(parsed.data.taskId, {
+            nodeId,
+            joinToken: parsed.data.joinToken,
+            vertexCount: parsed.data.vertexCount,
+            checksum: parsed.data.checksum,
+            data: parsed.data.data,
+          });
+          socket.emit('task:result:ack', result);
+        }),
       );
 
       socket.on(
         SocketEvents.taskProgress,
-        guarded(async (payload: { taskId: string; progress: number }) => {
-          await deps.tasks.recordProgress(payload.taskId, nodeId, payload.progress);
+        guarded(async (payload: unknown) => {
+          const parsed = socketProgressSchema.safeParse(payload);
+          if (!parsed.success) throw ApiError.badRequest('invalid progress payload');
+          await deps.tasks.recordProgress(parsed.data.taskId, nodeId, parsed.data.progress);
         }),
       );
 
@@ -203,7 +233,13 @@ export function createGateway(
         if (!noSocketsLeft) return;
         // Node gone: mark offline and redistribute its unfinished tasks now.
         void (async () => {
+          // Reconnect race: the node may have reconnected on a fresh
+          // socket (and already received work) before this async cleanup
+          // runs. Never mark a reconnected node offline or requeue the
+          // tasks it just took.
+          if (deps.nodes.hasSocket(nodeId)) return;
           await deps.nodes.markOffline(nodeId, 'socket disconnect');
+          if (deps.nodes.hasSocket(nodeId)) return;
           const requeued = await deps.tasks.requeueNodeTasks(nodeId, 'node disconnected');
           emitter.toSession(data.sessionId, SocketEvents.nodeLeft, {
             nodeId,

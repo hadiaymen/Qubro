@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '../services/api';
-import { FRONTEND_ORIGIN } from '../lib/env';
+import { API_URL, FRONTEND_ORIGIN } from '../lib/env';
 import { useQubro } from '../store/qubro';
 import { Button } from '../components/ui/button';
 import { Alert, Progress } from '../components/ui/primitives';
@@ -10,7 +10,7 @@ import { MonoPill, SectionPill } from '../components/common/AppShell';
 import { Icon, deviceIcon } from '../components/common/Icon';
 import { SessionQr } from '../components/qr/SessionQr';
 import { overallThroughput } from '../components/dashboard/Charts';
-import { cn, formatNumber } from '../lib/utils';
+import { cn, copyText, formatNumber } from '../lib/utils';
 
 /**
  * Main Dashboard (binding-01): topology panel + connected nodes on top,
@@ -34,6 +34,16 @@ export function DashboardPage() {
   const addActivity = useQubro((s) => s.addActivity);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // Sidebar/landing links for session views land here with ?tab= when no
+  // session exists yet; say so instead of silently showing the dashboard.
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const requestedView =
+    requestedTab === 'live' ? 'the live computation view'
+    : requestedTab === 'nodes' ? 'connected devices'
+    : requestedTab === 'pairing' ? 'QR pairing'
+    : requestedTab === 'results' ? 'results'
+    : null;
 
   const health = useQuery({ queryKey: ['health'], queryFn: api.health, retry: 1, refetchInterval: 30000 });
 
@@ -97,10 +107,23 @@ export function DashboardPage() {
     <div className="flex flex-col gap-gutter-md">
       <h1 className="sr-only">Dashboard</h1>
       {error && <Alert tone="danger">{error}</Alert>}
+      {requestedView && !session && (
+        <Alert tone="warning">
+          Start a session first to open {requestedView} — use “Start Session” below, then pair a phone with the QR code.
+        </Alert>
+      )}
+      {requestedView && session && (
+        <Alert tone="info">
+          Session {session.code} is active —{' '}
+          <Link to={`/dashboard/session/${session.id}?tab=${requestedTab}`} className="underline">open {requestedView}</Link>.
+        </Alert>
+      )}
       {health.isError && (
         <Alert tone="warning">
-          Backend at {import.meta.env.VITE_API_URL ?? 'http://localhost:4000'} is not reachable right now. Start it locally (
-          <code className="font-mono text-mono-sm">npm run dev:backend</code>) or wait for the Render free-tier cold start (~1–2 min), then{' '}
+          Backend at {API_URL} is not reachable right now.{' '}
+          {import.meta.env.PROD
+            ? 'The hosted backend may still be waking from its free-tier sleep (~1–2 min) — wait, then '
+            : <>Start it locally (<code className="font-mono text-mono-sm">npm run dev:backend</code>), then </>}
           <button className="underline" onClick={() => void health.refetch()}>retry</button>.
         </Alert>
       )}
@@ -332,7 +355,12 @@ export function DashboardPage() {
                   type="button"
                   aria-label="Copy join link"
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-secondary-border bg-primary-panel transition-colors duration-state-change hover:bg-panel-highlight"
-                  onClick={() => { void navigator.clipboard.writeText(joinUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
+                  onClick={() => {
+                    void copyText(joinUrl).then((ok) => {
+                      if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); }
+                      else setError('Copy failed in this browser context — open QR pairing and copy the connection URL manually.');
+                    });
+                  }}
                 >
                   <Icon name={copied ? 'check' : 'content_copy'} className="text-[16px]" />
                 </button>

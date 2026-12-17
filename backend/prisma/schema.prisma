@@ -88,6 +88,7 @@ model Node {
 
   @@unique([sessionId, deviceFingerprint])
   @@index([sessionId, status])
+  @@index([status, lastHeartbeat])
   @@map("nodes")
 }
 
@@ -104,6 +105,8 @@ model Task {
   failedNodeIds  Json       @default("[]")
   deadline       DateTime?
   lastError      String?
+  assignedAt     DateTime?
+  startedAt      DateTime?
   createdAt      DateTime   @default(now())
   completedAt    DateTime?
 
@@ -119,15 +122,17 @@ model Task {
 model TaskResult {
   id          String   @id @default(cuid())
   taskId      String   @unique
-  nodeId      String
+  // Nullable + SetNull: removing a node must not cascade-delete the
+  // validated results it produced (host reconstruction needs them).
+  nodeId      String?
   checksum    String
   vertexCount Int
   data        String // base64 Float32Array, v1 small batches only
   validated   Boolean  @default(false)
   createdAt   DateTime @default(now())
 
-  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  task Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  node Node? @relation(fields: [nodeId], references: [id], onDelete: SetNull)
 
   @@map("task_results")
 }

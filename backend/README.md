@@ -120,10 +120,12 @@ and JSON errors (`{ error: { code, message } }`).
 | `GET /api/sessions/:id` | `x-host-token` or `x-join-token` | Session info |
 | `POST /api/sessions/:id/join` | join token in body | Register node (duplicate fingerprint → same node, `deduped: true`) |
 | `DELETE /api/sessions/:id` | `x-host-token` | End + revoke session, drop sockets |
+| `POST /api/sessions/:id/stop` | `x-host-token` | Stop computation: cancel unfinished tasks, keep session live |
 | `GET /api/sessions/:id/nodes` | session token | List nodes |
 | `GET /api/sessions/:id/tasks` | session token | List tasks |
+| `GET /api/sessions/:id/results` | session token | List validated results |
 | `POST /api/tasks` | `x-host-token` | Create task; scheduler assigns immediately if a node is free |
-| `POST /api/tasks/:id/claim` | join token in body | Node claims/acks a task → Processing |
+| `POST /api/tasks/:id/claim` | join token in body | Node claims/acks a task → Running (`processing` enum) |
 | `POST /api/tasks/:id/result` | join token in body | Submit result; validated before completion |
 | `POST /api/nodes/:id/heartbeat` | join token in body | Heartbeat (every 15 s) |
 | `DELETE /api/nodes/:id` | join or host token in body | Remove node; its tasks redistribute |
@@ -132,18 +134,20 @@ and JSON errors (`{ error: { code, message } }`).
 Socket.IO: authenticate with `auth: { joinToken, nodeId }` (node) or
 `auth: { hostToken, sessionId }` (host dashboard). Server emits
 `session:created`, `node:joined`, `node:left`, `task:assigned`,
-`task:progress`, `task:completed`, `task:failed`, `session:ended`.
-Nodes may send `node:heartbeat`, `task:claim`, `task:result`,
-`task:progress`. On node disconnect its Assigned/Processing tasks go
-back to Pending immediately and are redispatched.
+`task:claimed`, `task:progress`, `task:completed`, `task:failed`,
+`session:stopped`, `session:ended`. Nodes may send `node:heartbeat`,
+`task:claim`, `task:result`, `task:progress`. On node disconnect its
+Assigned/Running tasks are reassigned immediately and redispatched.
 
-Task lifecycle: `Pending → Assigned → Processing → Completed | Failed`,
-with requeue (`retryCount + 1`, max 3) on ack/result timeout, node
-disconnect/offline, and invalid results (requeued to a *different*
-node — the failed node is excluded). Scheduler scores nodes by
-capability match, fewest active tasks, latency, and success history,
-and enforces the shared `RESOURCE_LIMITS` (Low 1 concurrent / 2 000
-vertices in flight; Balanced 2 / 8 000; High 4 / 20 000).
+Task lifecycle: `Pending → Assigned → Running → Completed | Failed`, with
+`Reassigned` after ack/result timeout, node disconnect/offline, and invalid
+results (reassigned to a *different* node — the failed node is excluded).
+Persisted/API enum names remain `processing` (Running) and `requeued`
+(Reassigned); shared `TASK_STATE_LABELS` maps them to the SPEC-V2 names.
+Scheduler scores nodes by capability match, fewest active tasks, latency, and
+success history, and enforces the shared `RESOURCE_LIMITS` (Low 1 concurrent /
+2 000 vertices in flight; Balanced 2 / 8 000; High 4 / 20 000). Assigned/started
+timestamps are persisted for measured execution-time metrics.
 
 ## Tests
 

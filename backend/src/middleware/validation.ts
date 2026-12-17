@@ -51,7 +51,7 @@ export const capabilitiesSchema = z.object({
   webAssembly: z.boolean(),
   webGpu: z.boolean(),
   hardwareConcurrency: z.number().int().min(1).max(1024),
-  deviceMemoryGb: z.number().nullable(),
+  deviceMemoryGb: z.number().min(0).max(1024).nullable(),
   batteryLevel: z.number().min(0).max(1).nullable(),
   batteryCharging: z.boolean().nullable(),
   online: z.boolean(),
@@ -68,17 +68,29 @@ export const joinSessionSchema = z.object({
   joinToken: z.string().min(10).max(200),
   deviceFingerprint: z.string().min(1).max(200),
   deviceLabel: z.string().min(1).max(200).optional(),
-  deviceInfo: z.record(z.unknown()).optional(),
+  // Free-form device metadata, but bounded: it is stored as JSON, so an
+  // unbounded record is a DB-fill vector within the body-size limit.
+  deviceInfo: z
+    .record(z.unknown())
+    .refine((v) => JSON.stringify(v).length <= 4096, 'deviceInfo too large')
+    .optional(),
   capabilities: capabilitiesSchema,
 });
+
+// Vertex payload caps aligned with the 10 MB JSON body / socket buffer
+// limits: base64 Float32 data is 16 chars per vertex, so 500k vertices
+// is an 8M-char payload — the largest that can actually be transported.
+// (Scheduler RESOURCE_LIMITS keep real batches far below this.)
+const MAX_TASK_VERTICES = 500_000;
+const MAX_TASK_DATA_CHARS = 8_000_000;
 
 export const createTaskSchema = z.object({
   sessionId: z.string().min(1),
   operation: z.literal('vertex-transform').optional(),
-  vertexOffset: z.number().int().min(0),
-  vertexCount: z.number().int().min(1).max(1_000_000),
+  vertexOffset: z.number().int().min(0).max(100_000_000),
+  vertexCount: z.number().int().min(1).max(MAX_TASK_VERTICES),
   transform: transformDescriptorSchema,
-  data: z.string().min(1).max(20_000_000),
+  data: z.string().min(1).max(MAX_TASK_DATA_CHARS),
 });
 
 export const claimTaskSchema = z.object({
@@ -89,9 +101,9 @@ export const claimTaskSchema = z.object({
 export const submitResultSchema = z.object({
   nodeId: z.string().min(1),
   joinToken: z.string().min(10).max(200),
-  vertexCount: z.number().int().min(1).max(1_000_000),
+  vertexCount: z.number().int().min(1).max(MAX_TASK_VERTICES),
   checksum: z.string().regex(/^[0-9a-f]{64}$/i, 'checksum must be a SHA-256 hex string'),
-  data: z.string().min(1).max(20_000_000),
+  data: z.string().min(1).max(MAX_TASK_DATA_CHARS),
 });
 
 export const heartbeatSchema = z.object({
@@ -101,4 +113,35 @@ export const heartbeatSchema = z.object({
 export const nodeActionSchema = z.object({
   joinToken: z.string().min(10).max(200).optional(),
   hostToken: z.string().min(10).max(200).optional(),
+});
+
+/**
+ * Socket.IO payload schemas. Socket payloads were previously trusted by
+ * type assertion only: a malformed result payload counted as an invalid
+ * result (node penalised, task requeued) and a negative heartbeat
+ * latency distorted scheduler scoring. The gateway validates with these
+ * before touching any service.
+ */
+export const socketClaimSchema = z.object({
+  taskId: z.string().min(1).max(200),
+  joinToken: z.string().min(10).max(200),
+});
+
+export const socketSubmitResultSchema = z.object({
+  taskId: z.string().min(1).max(200),
+  joinToken: z.string().min(10).max(200),
+  vertexCount: z.number().int().min(1).max(MAX_TASK_VERTICES),
+  checksum: z.string().regex(/^[0-9a-f]{64}$/i, 'checksum must be a SHA-256 hex string'),
+  data: z.string().min(1).max(MAX_TASK_DATA_CHARS),
+});
+
+export const socketHeartbeatSchema = z
+  .object({
+    latencyMs: z.number().finite().min(0).max(60_000).optional(),
+  })
+  .optional();
+
+export const socketProgressSchema = z.object({
+  taskId: z.string().min(1).max(200),
+  progress: z.number().finite().min(0).max(1),
 });

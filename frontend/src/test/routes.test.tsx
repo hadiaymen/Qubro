@@ -8,6 +8,7 @@ import { ModelPage } from '../pages/ModelPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { SessionPage } from '../pages/SessionPage';
 import { JoinPage } from '../pages/JoinPage';
+import { NotFoundPage } from '../app/router';
 
 function qc() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -24,7 +25,7 @@ function renderWithRouter(ui: React.ReactElement, initial = '/') {
 describe('route smoke: every route renders without crashing', () => {
   it('landing (/) renders the product intro + dashboard CTA', () => {
     renderWithRouter(<LandingPage />);
-    expect(screen.getByText(/Democratizing Compute/)).toBeTruthy();
+    expect(screen.getByText('Your Network Is Your Supercomputer.')).toBeTruthy();
     expect(screen.getAllByText('START COMPUTING').length).toBeGreaterThan(0);
     expect(screen.getByText('Your Devices. One Computing Network.')).toBeTruthy();
   });
@@ -55,6 +56,13 @@ describe('route smoke: every route renders without crashing', () => {
       '/dashboard/session/sess-1',
     );
     expect(screen.getByText(/without its host\/join token/)).toBeTruthy();
+  });
+
+  it('unknown routes render a real not-found state with working exits', () => {
+    renderWithRouter(<NotFoundPage />, '/no-such-page');
+    expect(screen.getByText('Page not found')).toBeTruthy();
+    expect(screen.getByText('Open dashboard').closest('a')?.getAttribute('href')).toBe('/dashboard');
+    expect(screen.getByText('Back to landing').closest('a')?.getAttribute('href')).toBe('/');
   });
 
   it('join page renders the resolving state for a token', () => {

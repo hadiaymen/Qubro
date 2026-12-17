@@ -121,7 +121,14 @@ export function splitBatches(
   totalVertices: number,
   batchSize: number,
 ): Array<{ vertexOffset: number; vertexCount: number }> {
-  if (totalVertices < 0 || batchSize <= 0) throw new Error('invalid batch args');
+  if (
+    !Number.isInteger(totalVertices) ||
+    !Number.isInteger(batchSize) ||
+    totalVertices < 0 ||
+    batchSize <= 0
+  ) {
+    throw new Error('invalid batch args');
+  }
   const out: Array<{ vertexOffset: number; vertexCount: number }> = [];
   for (let offset = 0; offset < totalVertices; offset += batchSize) {
     out.push({ vertexOffset: offset, vertexCount: Math.min(batchSize, totalVertices - offset) });

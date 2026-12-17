@@ -1,4 +1,4 @@
-# QUBRO Frontend
+# QUBRO Frontend — Your Network Is Your Supercomputer.
 
 React 19 + TypeScript (strict) + Vite + Tailwind 4 + shadcn/ui (Radix) + Motion +
 Three.js / React Three Fiber / Drei + Zustand + TanStack Query + Recharts + Lucide.
@@ -23,10 +23,15 @@ Or inside `frontend/` only: `npm install --legacy-peer-deps && npm run dev`.
 |---|---|---|
 | `VITE_API_URL` | `http://localhost:4000` | Backend REST base |
 | `VITE_WS_URL` | same as `VITE_API_URL` | Backend Socket.IO URL |
+| `VITE_FRONTEND_URL` | current origin | Public frontend origin encoded into pairing QR codes |
 
-Production (Vercel): set both to the Render backend URL, e.g.
-`https://qubro-backend.onrender.com`. Render free tier sleeps — the UI shows a
-visible "Connecting…" state while it wakes (~1–2 min).
+Production (Vercel): set `VITE_API_URL`/`VITE_WS_URL` to the Render backend
+URL, e.g. `https://qubro-backend.onrender.com`. Production builds ignore
+localhost env values and a localhost current origin: QR codes always encode
+the public frontend origin (`VITE_FRONTEND_URL`, else the opened public
+origin, else `https://qubro.vercel.app`) and the backend defaults to the
+Render origin. Render free tier sleeps — the UI shows a visible
+"Connecting…" state while it wakes (~1–2 min).
 
 ## Routes
 
@@ -38,6 +43,7 @@ visible "Connecting…" state while it wakes (~1–2 min).
 | `/dashboard/session/:id` | QR pairing, live nodes, live processing, results + before/after viewer |
 | `/join/:token` | Mobile node — consent first, capability detection, Web Worker executor |
 | `/settings` | Resource mode (Low/Balanced/High) — real scheduler limits from `@qubro/shared` |
+| anything else | Not-found state inside the binding shell, with dashboard/landing exits |
 
 ## Backend contract (verified live against the real backend, 17 Dec 2026)
 
@@ -77,12 +83,11 @@ Corrupted/oversized/unsupported files show a clear error, never a crash.
 npm test        # vitest run
 ```
 
-26 tests, all passing (17 Dec 2026): GLB validation/parsing (7), worker
-executor math + validation (6), Zustand store transitions (6), route smoke
-(6), QR generation (1). Plus a live E2E script (not in vitest — needs the
-backend running): `/tmp/qubro-e2e.mjs` — session create → node join → both
-sockets → task dispatch → validated result → distributed-vs-local diff 0 →
-revoke 204. **Passed live 17 Dec 2026.**
+45 tests, all passing (17 Dec 2026): GLB validation/parsing (7), worker
+executor math + validation (6), Zustand store transitions (8), route smoke
+(7), QR generation (1), reconstruction race regressions (4), design/chart
+derivations + palette (6), production origin resolution (6). Plus Playwright
+E2E in `../tests/` against the real local backend/frontend.
 
 ## Bundle
 
@@ -92,17 +97,20 @@ opens). The `vision_bundle` chunk (~131 KB) comes from Drei.
 
 ## Known gaps / not yet done
 
-- **Stitch design pass still owed** — `~/workspace/qubro/design/` was empty when
-  built; this UI uses the locked spec §4 tokens (bg `#080B12`, accent `#8B7CFF`,
-  secondary accent `#45D6C5`) but has not been reconciled against Stitch screens.
-- Physical-phone acceptance (spec §20, 3 phones) not run from this VM — the
-  live E2E above used a scripted node client; a real phone join is still owed.
-- No Playwright E2E yet; no WebGPU execution path (probe only, CPU fallback);
-  no WebRTC (Socket.IO is the v1 data path, per PLAN.md).
+- The binding Stitch design (project `5004728373382669745`, 9 screens) is
+  implemented exactly — charcoal tokens `#252525/#303030/#383838/#454545`,
+  borders `#F0F0F0/#D5D5D5`, text `#F5F5F5/#B8B8B8/#858585`, Inter +
+  Source Code Pro + Material Symbols. See `../design/BINDING-DESIGN.md`.
+- Physical-phone acceptance is not run from this VM — simulated/browser
+  nodes prove the flow; a real phone QR scan, mobile-browser background
+  suspension and thermals/battery remain untested on hardware.
+- No WebGPU execution path (probe only, CPU Web Worker fallback); no WebRTC
+  (Socket.IO is the data path).
 - Host tokens live in `sessionStorage`: opening a session URL in a new tab
-  shows an honest "token missing" message instead of the session.
-- Recharts is installed but the dashboard currently shows counts/tables, not
-  charts — a workload-distribution chart is still to be added.
+  shows an honest "token missing" message instead of the session. The loaded
+  GLB model is in-memory only, so a full reload loses it.
+- `lucide-react` remains in `package.json`, now unused (binding design uses
+  Material Symbols).
 - `npm install` at the repo root is the supported install; plain
   `npm install` inside `frontend/` needed `--legacy-peer-deps` (npm 10 arborist
   bug with vitest peer deps) and `file:../shared` for `@qubro/shared`.

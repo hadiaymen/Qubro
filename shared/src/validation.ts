@@ -64,20 +64,53 @@ export async function validateTaskResult(
   if (returned.length !== task.vertexCount * 3) {
     return { ok: false, reason: `result length ${returned.length} != expected ${task.vertexCount * 3}` };
   }
+  // Non-finite output is never a valid transform result. Without this scan
+  // a NaN vertex slips past the spot-check: |NaN - expected| is NaN, and
+  // NaN comparisons are false, so the diff never exceeds the tolerance.
+  for (let i = 0; i < returned.length; i++) {
+    if (!Number.isFinite(returned[i])) {
+      return { ok: false, reason: 'result contains non-finite values' };
+    }
+  }
   const actualChecksum = await checksumVertices(returned);
-  if (actualChecksum !== result.checksum) {
+  // Checksums are hex; accept either case (the REST schema allows both).
+  if (actualChecksum !== result.checksum.toLowerCase()) {
     return { ok: false, reason: 'checksum mismatch' };
   }
-  // Spot-check: recompute up to 16 vertices locally and compare.
-  const input = base64ToFloat32(task.data);
+  // The task input itself must match the declared vertex count; a short or
+  // corrupt payload would make the spot-check compare against undefined
+  // (diff NaN) and pass anything.
+  let input: Float32Array;
+  try {
+    input = base64ToFloat32(task.data);
+  } catch {
+    return { ok: false, reason: 'task data is not valid base64 Float32Array' };
+  }
+  if (input.length !== task.vertexCount * 3) {
+    return {
+      ok: false,
+      reason: `task data length ${input.length} != expected ${task.vertexCount * 3}`,
+    };
+  }
+  // Spot-check: recompute up to 16 vertices locally and compare. Sample
+  // positions are random per validation so a node cannot corrupt exactly
+  // the unchecked vertices (a fixed stride is predictable).
   const expected = transformVertices(input, task.transform);
   const sample = Math.min(16, task.vertexCount);
+  // Distinct indices: with-replacement draws could miss a tampered vertex
+  // entirely on small batches (and check every vertex when there are ≤16).
+  const sampled = new Set<number>();
+  while (sampled.size < sample) {
+    const rand = new Uint32Array(sample - sampled.size);
+    globalThis.crypto.getRandomValues(rand);
+    for (const r of rand) sampled.add(r % task.vertexCount);
+  }
   let spotCheckMaxDiff = 0;
-  for (let s = 0; s < sample; s++) {
-    const i = Math.floor((s / sample) * task.vertexCount) * 3;
+  for (const vertex of sampled) {
+    const i = vertex * 3;
     for (let k = 0; k < 3; k++) {
       const d = Math.abs(returned[i + k] - expected[i + k]);
-      if (d > spotCheckMaxDiff) spotCheckMaxDiff = d;
+      if (!Number.isFinite(d) || d > spotCheckMaxDiff) spotCheckMaxDiff = d;
     }
   }
   if (spotCheckMaxDiff > FLOAT_TOLERANCE) {

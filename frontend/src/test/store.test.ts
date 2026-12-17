@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useQubro } from '../store/qubro';
-import type { NodeInfo, TaskInfo } from '@qubro/shared';
+import type { NodeInfo, SessionInfo, TaskInfo } from '@qubro/shared';
 
 const node = (id: string, label: string): NodeInfo => ({
   id,
@@ -65,6 +65,42 @@ describe('Zustand store transitions', () => {
     s.resetSession();
     expect(useQubro.getState().results).toEqual({});
     expect(useQubro.getState().nodes).toEqual([]);
+  });
+
+  it('ending a session clears tokens and session-scoped state (no stale QR/nodes)', () => {
+    const s = useQubro.getState();
+    const session = { id: 'sess-1', code: 'ABC123' } as SessionInfo;
+    s.setSession(session, 'join-tok', 'host-tok');
+    s.upsertNode(node('n1', 'Phone A'));
+    s.upsertTask(task('t1', 'completed'));
+    s.addResult({ taskId: 't1', sessionId: 'sess-1', nodeId: 'n1', vertexCount: 1, checksum: 'abc', data: 'AAAA' });
+    useQubro.getState().setSession(null, null);
+    const after = useQubro.getState();
+    expect(after.session).toBeNull();
+    expect(after.joinToken).toBeNull();
+    expect(after.hostToken).toBeNull();
+    expect(after.nodes).toEqual([]);
+    expect(after.tasks).toEqual([]);
+    expect(after.results).toEqual({});
+    expect(after.taskPayloads).toEqual({});
+  });
+
+  it('a new session does not inherit the previous session state', () => {
+    const s = useQubro.getState();
+    s.setSession({ id: 'sess-1', code: 'AAA111' } as SessionInfo, 'join-1', 'host-1');
+    s.upsertNode(node('n1', 'Phone A'));
+    s.upsertTask(task('t1', 'completed'));
+    useQubro.getState().setSession({ id: 'sess-2', code: 'BBB222' } as SessionInfo, 'join-2', 'host-2');
+    const after = useQubro.getState();
+    expect(after.session?.id).toBe('sess-2');
+    expect(after.joinToken).toBe('join-2');
+    expect(after.nodes).toEqual([]);
+    expect(after.tasks).toEqual([]);
+    // Same-session refetch preserves state and tokens.
+    after.upsertNode(node('n2', 'Phone B'));
+    useQubro.getState().setSession({ id: 'sess-2', code: 'BBB222' } as SessionInfo, 'join-2');
+    expect(useQubro.getState().nodes).toHaveLength(1);
+    expect(useQubro.getState().hostToken).toBe('host-2');
   });
 
   it('resource mode changes are stored', () => {

@@ -58,7 +58,9 @@ export class SessionService {
     const hostToken = generateToken();
     const expiresAt = new Date(Date.now() + env.sessionTtlMinutes * 60_000);
 
-    // Session code is human-facing (QUBRO-xxxxx); retry on the rare collision.
+    // Session code is human-facing (QUBRO-xxxxx); retry on the rare
+    // unique-code collision only. Other failures (DB down, etc.) must
+    // surface immediately, not after 5 masked retries.
     let session: Session | null = null;
     for (let attempt = 0; attempt < 5 && !session; attempt++) {
       try {
@@ -77,7 +79,8 @@ export class SessionService {
           },
         });
       } catch (err) {
-        if (attempt === 4) throw err;
+        const code = (err as { code?: unknown } | null)?.code;
+        if (code !== 'P2002' || attempt === 4) throw err;
       }
     }
     if (!session) throw new Error('failed to create session');
@@ -101,19 +104,59 @@ export class SessionService {
   async assertLive(session: Session): Promise<void> {
     if (session.status === 'ended') throw ApiError.gone('session has ended');
     if (session.status === 'expired' || session.expiresAt.getTime() <= Date.now()) {
-      if (session.status !== 'expired') {
-        await this.prisma.session.update({
-          where: { id: session.id },
-          data: { status: 'expired' },
-        });
-        await this.activity.log(session.id, 'session:expired', 'session expired');
-        this.emitter.toSession(session.id, 'session:ended', {
-          sessionId: session.id,
-          reason: 'expired',
-        });
-      }
+      if (session.status !== 'expired') await this.expireSession(session);
       throw ApiError.gone('session token has expired');
     }
+  }
+
+  /**
+   * Transition a session to expired: unfinished tasks are failed (never
+   * silently lost), nodes are marked offline, clients are notified and
+   * their sockets dropped. Idempotent — the conditional update means
+   * concurrent callers (lazy assertLive vs the sweeper) transition once.
+   * Rows are kept for history/results; cleanup is lifecycle, not deletion.
+   */
+  async expireSession(session: Session): Promise<boolean> {
+    const transitioned = await this.prisma.session.updateMany({
+      where: { id: session.id, status: 'active' },
+      data: { status: 'expired' },
+    });
+    if (transitioned.count === 0) return false;
+    await this.prisma.task.updateMany({
+      where: {
+        sessionId: session.id,
+        status: { in: ['pending', 'assigned', 'processing', 'requeued'] },
+      },
+      data: { status: 'failed', lastError: 'session expired', nodeId: null, deadline: null },
+    });
+    await this.prisma.node.updateMany({
+      where: { sessionId: session.id, status: { not: 'offline' } },
+      data: { status: 'offline' },
+    });
+    await this.activity.log(session.id, 'session:expired', 'session expired');
+    this.emitter.toSession(session.id, 'session:ended', {
+      sessionId: session.id,
+      reason: 'expired',
+    });
+    this.emitter.disconnectSession(session.id);
+    return true;
+  }
+
+  /**
+   * Cleanup of expired sessions (SPEC-V2 Phase 3): expire every active
+   * session past its TTL, even if nobody touches it again — otherwise
+   * its nodes stay "online", tasks stay assigned and sockets stay
+   * connected indefinitely. Called by the sweeper; returns the count.
+   */
+  async cleanupExpiredSessions(now = new Date()): Promise<number> {
+    const stale = await this.prisma.session.findMany({
+      where: { status: 'active', expiresAt: { lte: now } },
+    });
+    let expired = 0;
+    for (const session of stale) {
+      if (await this.expireSession(session)) expired += 1;
+    }
+    return expired;
   }
 
   /**
@@ -150,7 +193,11 @@ export class SessionService {
     // Unfinished tasks of an ended session are failed, never silently lost.
     await this.prisma.task.updateMany({
       where: { sessionId, status: { in: ['pending', 'assigned', 'processing', 'requeued'] } },
-      data: { status: 'failed', lastError: 'session ended', nodeId: null },
+      data: { status: 'failed', lastError: 'session ended', nodeId: null, deadline: null },
+    });
+    await this.prisma.node.updateMany({
+      where: { sessionId, status: { not: 'offline' } },
+      data: { status: 'offline' },
     });
     await this.activity.log(sessionId, 'session:ended', `session ${session.code} ended`);
     this.emitter.toSession(sessionId, 'session:ended', { sessionId, reason: 'ended' });

@@ -34,8 +34,8 @@ export function validateGlbFile(file: File): string | null {
   }
   if (file.size < 12) return 'File is too small to be a GLB model.';
   const lower = file.name.toLowerCase();
-  if (!lower.endsWith('.glb') && !lower.endsWith('.gltf')) {
-    return 'Unsupported file type — upload a .glb (or .gltf) 3D model.';
+  if (!lower.endsWith('.glb')) {
+    return 'Unsupported file type — upload a binary .glb 3D model (JSON .gltf is not accepted).';
   }
   return null;
 }

@@ -12,7 +12,7 @@ import { ThroughputChart, WorkloadChart, overallThroughput, workloadByNode } fro
 import { EmptyState, MonoPill, SectionPill, StatCard } from '../components/common/AppShell';
 import { Icon } from '../components/common/Icon';
 import { LiveBadge, SessionStatusBadge, StatusDot } from '../components/common/Status';
-import { cn, formatBytes, formatNumber } from '../lib/utils';
+import { cn, copyText, formatBytes, formatNumber } from '../lib/utils';
 import {
   splitBatches, float32ToBase64, transformVertices, maxAbsDiff,
   FLOAT_TOLERANCE, RESOURCE_LIMITS,
@@ -84,7 +84,9 @@ export function SessionPage() {
   const [copied, setCopied] = useState(false);
   const [reconstructing, setReconstructing] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = searchParams.get('tab') ?? 'pairing';
+  // Unknown ?tab= values used to render no panel at all; fall back to pairing.
+  const rawTab = searchParams.get('tab') ?? 'pairing';
+  const tab = ['pairing', 'nodes', 'live', 'results', 'session'].includes(rawTab) ? rawTab : 'pairing';
   const setTab = (v: string) => setSearchParams({ tab: v }, { replace: true });
 
   const authed = !!id && (!!hostToken || !!joinToken);
@@ -169,8 +171,9 @@ export function SessionPage() {
       setError('Load a GLB model first (Model page), then start distribution from its session. (Host token required — create the session in this browser tab.)');
       return;
     }
-    if (nodes.length === 0) {
-      setError('No nodes connected yet — scan the QR code with a phone first. You can still run the local baseline from the Model page.');
+    const onlineNodes = nodes.filter((n) => n.status !== 'offline');
+    if (onlineNodes.length === 0) {
+      setError('No online nodes connected yet — scan the QR code with a phone first (offline nodes cannot take tasks). You can still run the local baseline from the Model page.');
       return;
     }
     setError(null);
@@ -181,7 +184,11 @@ export function SessionPage() {
     setTab('live');
     try {
       const vertexCount = model.stats.vertices;
-      const limits = RESOURCE_LIMITS[resourceMode];
+      // Batch size follows the mode this session was CREATED with: that is
+      // the per-node vertex cap the scheduler enforces for the session, so
+      // a larger selected mode must not produce batches no node may take.
+      // The resource-mode control applies to the next new session.
+      const limits = RESOURCE_LIMITS[current?.resourceMode ?? resourceMode];
       const batches = splitBatches(vertexCount, limits.maxVerticesInFlightPerNode);
       // The backend creates ONE task per POST, so each batch is its own call.
       const created = await Promise.all(
@@ -208,7 +215,7 @@ export function SessionPage() {
       // Socket.IO while these POSTs were in flight, and no render may ever
       // observe the tasks without their payloads (reconstruction race).
       setTasksAndPayloads(created.map((c) => c.task), byId);
-      addActivity('task:assigned', `Distributed ${created.length} batches (${formatNumber(vertexCount)} vertices) to ${nodes.length} node(s)`);
+      addActivity('task:assigned', `Distributed ${created.length} batches (${formatNumber(vertexCount)} vertices) to ${onlineNodes.length} online node(s)`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : (e as Error).message);
     } finally {
@@ -284,7 +291,10 @@ export function SessionPage() {
         <span className="font-mono text-mono-sm tabular-nums text-primary-text">
           {limits.maxConcurrentTasksPerNode} tasks, {formatNumber(limits.maxVerticesInFlightPerNode)} vertices in flight
         </span>{' '}
-        per node (applies to new distributions; this session was created as {current.resourceMode}).
+        per node in the selected mode. This session runs as {current.resourceMode} (
+        {RESOURCE_LIMITS[current.resourceMode].maxConcurrentTasksPerNode} tasks,{' '}
+        {formatNumber(RESOURCE_LIMITS[current.resourceMode].maxVerticesInFlightPerNode)} vertices in flight per node);
+        changing the mode here applies to the next new session.
       </p>
     </div>
   );
@@ -407,9 +417,10 @@ export function SessionPage() {
                 disabled={!joinUrl}
                 onClick={() => {
                   if (!joinUrl) return;
-                  void navigator.clipboard.writeText(joinUrl);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 2000);
+                  void copyText(joinUrl).then((ok) => {
+                    if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); }
+                    else setError('Copy failed in this browser context — select the connection URL above and copy it manually.');
+                  });
                 }}
               >
                 <Icon name={copied ? 'check' : 'content_copy'} className="text-[18px]" /> {copied ? 'Copied!' : 'Copy Link'}
@@ -721,7 +732,7 @@ export function SessionPage() {
                     <Link to="/dashboard/model"><Icon name="view_in_ar" className="text-[18px]" /> View in 3D</Link>
                   </Button>
                   <Button variant="outline" asChild>
-                    <Link to="/dashboard">Start new session</Link>
+                    <Link to="/dashboard">Go to dashboard to start a new session</Link>
                   </Button>
                 </div>
               </section>
@@ -766,7 +777,7 @@ export function SessionPage() {
                   {(
                     [
                       ['Operation', transformSummary(transform)],
-                      ['Batch size', `${formatNumber(limits.maxVerticesInFlightPerNode)} vertices / task`],
+                      ['Batch size', `${formatNumber(RESOURCE_LIMITS[current.resourceMode].maxVerticesInFlightPerNode)} vertices / task (${current.resourceMode} session)`],
                       ['Total vertices', model ? formatNumber(model.stats.vertices) : formatNumber(current.vertexCount)],
                       ['Chunks', tasks.length ? String(tasks.length) : '—'],
                     ] as Array<[string, string]>

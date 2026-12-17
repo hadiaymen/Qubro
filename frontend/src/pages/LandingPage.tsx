@@ -15,8 +15,8 @@ export function LandingPage() {
   const session = useQubro((s) => s.session);
   const nodes = useQubro((s) => s.nodes);
   const online = nodes.filter((n) => n.status !== 'offline').length;
-  const nodesPath = session ? `/dashboard/session/${session.id}?tab=nodes` : '/dashboard';
-  const pairingPath = session ? `/dashboard/session/${session.id}?tab=pairing` : '/dashboard';
+  const nodesPath = session ? `/dashboard/session/${session.id}?tab=nodes` : '/dashboard?tab=nodes';
+  const pairingPath = session ? `/dashboard/session/${session.id}?tab=pairing` : '/dashboard?tab=pairing';
 
   const backendCaption = health.isSuccess
     ? `BACKEND ${health.data.status.toUpperCase()} · ${online} NODE${online === 1 ? '' : 'S'} ONLINE`
@@ -34,7 +34,7 @@ export function LandingPage() {
           </div>
           <div className="flex flex-col">
             <span className="font-title text-title-md tracking-widest text-primary-text">QUBRO</span>
-            <span className="font-label text-label-sm text-secondary-text">Democratizing Compute via the Browser</span>
+            <span className="font-label text-label-sm text-secondary-text">Your Network Is Your Supercomputer.</span>
           </div>
         </div>
 

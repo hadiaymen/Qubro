@@ -101,6 +101,6 @@ export const api = {
     request<{ task: TaskInfo }>('/api/tasks', { method: 'POST', body: JSON.stringify(body) }, { hostToken }).then((r) => r.task),
   heartbeat: (nodeId: string, joinToken: string) =>
     request<{ node: NodeInfo }>(`/api/nodes/${encodeURIComponent(nodeId)}/heartbeat`, { method: 'POST', body: JSON.stringify({ joinToken }) }),
-  removeNode: (nodeId: string, tokens: { joinToken?: string; hostToken?: string }) =>
-    request<void>(`/api/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE', body: JSON.stringify(tokens) }),
+  removeNode: (nodeId: string, tokens: { joinToken?: string; hostToken?: string }, opts?: { keepalive?: boolean }) =>
+    request<void>(`/api/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE', body: JSON.stringify(tokens), keepalive: opts?.keepalive }),
 };

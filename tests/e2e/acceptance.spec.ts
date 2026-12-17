@@ -51,7 +51,7 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
   try {
     await test.step('Step 1: open Qubro on the computer (landing, backend live)', async () => {
       await host.goto('/');
-      await expect(host.getByText(/Democratizing Compute/).first()).toBeVisible();
+      await expect(host.getByText(/Your Network Is Your Supercomputer/).first()).toBeVisible();
       await expect(host.getByText(/BACKEND (OK|LIVE)|Backend live/)).toBeVisible({ timeout: 30_000 });
       log('landing rendered, backend health reported live in UI');
     });
@@ -118,7 +118,7 @@ test('§20 acceptance: upload GLB → QR → 3 nodes → distribute → disconne
           userAgent: MOBILE_UA,
         });
         // Simulated slow phone — creates the mid-processing window.
-        await ctx.addInitScript(slowWorkerInitScript(3_000));
+        await ctx.addInitScript(slowWorkerInitScript(6_000));
         nodeContexts.push(ctx);
         const nodePage = await ctx.newPage();
         nodePages.push(nodePage);

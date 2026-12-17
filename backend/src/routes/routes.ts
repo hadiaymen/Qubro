@@ -2,7 +2,11 @@ import { Router } from 'express';
 import type { PrismaClient } from '@prisma/client';
 import { wrap, type Controllers } from '../controllers/controllers.js';
 import { requireHostToken, requireSessionToken } from '../middleware/auth.js';
-import { createIpRateLimit, createSessionRateLimit } from '../middleware/rateLimit.js';
+import {
+  createIpRateLimit,
+  createSessionCreateRateLimit,
+  createSessionRateLimit,
+} from '../middleware/rateLimit.js';
 import {
   claimTaskSchema,
   createSessionSchema,
@@ -25,7 +29,12 @@ export function createRoutes(prisma: PrismaClient, c: Controllers): Router {
 
   router.get('/health', wrap(c.health));
 
-  router.post('/sessions', validateBody(createSessionSchema), wrap(c.createSession));
+  router.post(
+    '/sessions',
+    createSessionCreateRateLimit(),
+    validateBody(createSessionSchema),
+    wrap(c.createSession),
+  );
   router.get(
     '/sessions/:id',
     sessionRateLimit,
@@ -44,6 +53,12 @@ export function createRoutes(prisma: PrismaClient, c: Controllers): Router {
     requireHostToken(prisma),
     wrap(c.deleteSession),
   );
+  router.post(
+    '/sessions/:id/stop',
+    sessionRateLimit,
+    requireHostToken(prisma),
+    wrap(c.stopSession),
+  );
   router.get(
     '/sessions/:id/nodes',
     sessionRateLimit,
@@ -55,6 +70,12 @@ export function createRoutes(prisma: PrismaClient, c: Controllers): Router {
     sessionRateLimit,
     requireSessionToken(prisma),
     wrap(c.listTasks),
+  );
+  router.get(
+    '/sessions/:id/results',
+    sessionRateLimit,
+    requireSessionToken(prisma),
+    wrap(c.listResults),
   );
 
   router.post(

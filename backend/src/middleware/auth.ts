@@ -18,7 +18,12 @@ function header(req: Request, name: string): string | undefined {
   return typeof v === 'string' ? v : undefined;
 }
 
-async function loadSession(prisma: PrismaClient, id: string): Promise<Session> {
+async function loadSession(prisma: PrismaClient, id: unknown): Promise<Session> {
+  // A missing/non-string id (e.g. POST /api/tasks without sessionId
+  // reaching auth) is a 404, not a Prisma validation 500.
+  if (typeof id !== 'string' || id.length === 0) {
+    throw ApiError.notFound('session not found');
+  }
   const session = await prisma.session.findUnique({ where: { id } });
   if (!session) throw ApiError.notFound('session not found');
   return session;

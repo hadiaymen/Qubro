@@ -78,17 +78,51 @@ export class NodeService {
       return { node, deduped: true };
     }
 
-    const node = await this.prisma.node.create({
-      data: {
+    let node: Node;
+    try {
+      node = await this.prisma.node.create({
+        data: {
+          sessionId,
+          deviceFingerprint: input.deviceFingerprint,
+          deviceLabel: input.deviceLabel ?? 'Unknown device',
+          deviceInfo: JSON.parse(JSON.stringify(input.deviceInfo ?? {})),
+          capabilities: JSON.parse(JSON.stringify(input.capabilities)),
+          status: 'online',
+          lastHeartbeat: new Date(),
+        },
+      });
+    } catch (err) {
+      // Concurrent joins from the same device race past the findUnique
+      // above; the unique constraint lets one win. The loser must get
+      // the deduped record, not a 500.
+      if ((err as { code?: unknown } | null)?.code !== 'P2002') throw err;
+      const winner = await this.prisma.node.findUnique({
+        where: {
+          sessionId_deviceFingerprint: {
+            sessionId,
+            deviceFingerprint: input.deviceFingerprint,
+          },
+        },
+      });
+      if (!winner) throw err;
+      const refreshed = await this.prisma.node.update({
+        where: { id: winner.id },
+        data: {
+          deviceLabel: input.deviceLabel ?? winner.deviceLabel,
+          deviceInfo: JSON.parse(JSON.stringify(input.deviceInfo ?? {})),
+          capabilities: JSON.parse(JSON.stringify(input.capabilities)),
+          status: 'online',
+          lastHeartbeat: new Date(),
+        },
+      });
+      this.touch(refreshed.id);
+      await this.activity.log(
         sessionId,
-        deviceFingerprint: input.deviceFingerprint,
-        deviceLabel: input.deviceLabel ?? 'Unknown device',
-        deviceInfo: JSON.parse(JSON.stringify(input.deviceInfo ?? {})),
-        capabilities: JSON.parse(JSON.stringify(input.capabilities)),
-        status: 'online',
-        lastHeartbeat: new Date(),
-      },
-    });
+        'node:rejoined',
+        `node ${refreshed.id} rejoined (deduped)`,
+      );
+      return { node: refreshed, deduped: true };
+    }
     this.touch(node.id);
     await this.activity.log(
       sessionId,
@@ -112,18 +146,24 @@ export class NodeService {
     return nodes.map((n) => this.toNodeInfo(n));
   }
 
-  /** Record a heartbeat; also brings an offline node back online. */
-  async heartbeat(nodeId: string): Promise<Node> {
+  /**
+   * Record a heartbeat; also brings an offline node back online.
+   * `cameOnline` lets callers dispatch pending tasks to a revived node
+   * (a REST-only node that heartbeats back must not wait for the next
+   * join/result event to receive work).
+   */
+  async heartbeat(nodeId: string): Promise<{ node: Node; cameOnline: boolean }> {
     const node = await this.getNode(nodeId);
     this.touch(nodeId);
     const updated = await this.prisma.node.update({
       where: { id: nodeId },
       data: { lastHeartbeat: new Date(), status: 'online' },
     });
-    if (node.status !== 'online') {
+    const cameOnline = node.status !== 'online';
+    if (cameOnline) {
       await this.activity.log(node.sessionId, 'node:online', `node ${nodeId} back online`);
     }
-    return updated;
+    return { node: updated, cameOnline };
   }
 
   /**
@@ -133,10 +173,21 @@ export class NodeService {
   async markOffline(nodeId: string, reason: string): Promise<Node | null> {
     const node = await this.prisma.node.findUnique({ where: { id: nodeId } });
     if (!node || node.status === 'offline') return node;
-    const updated = await this.prisma.node.update({
-      where: { id: nodeId },
+    // Conditional update: the node may be deleted (explicit disconnect or
+    // session cleanup) between the read above and this write. That is a
+    // normal race, not an error worth logging as a disconnect failure.
+    const result = await this.prisma.node.updateMany({
+      where: { id: nodeId, status: { not: 'offline' } },
       data: { status: 'offline' },
     });
+    if (result.count === 0) {
+      return this.prisma.node.findUnique({ where: { id: nodeId } });
+    }
+    const updated = await this.prisma.node.findUnique({ where: { id: nodeId } });
+    if (!updated) return null;
+    // Drop the in-memory registry entry when no socket remains so the
+    // map does not grow with every node that ever joined.
+    if (!this.hasSocket(nodeId)) this.registry.delete(nodeId);
     await this.activity.log(
       node.sessionId,
       'node:offline',
@@ -200,7 +251,10 @@ export class NodeService {
   }
 
   recordLatency(nodeId: string, latencyMs: number): void {
-    this.entry(nodeId).latencyMs = latencyMs;
+    // Clamp: scheduler scoring subtracts latency/10, so a negative or
+    // absurd self-reported latency would let a node always win tasks.
+    if (!Number.isFinite(latencyMs)) return;
+    this.entry(nodeId).latencyMs = Math.min(60_000, Math.max(0, latencyMs));
   }
 
   latencyMs(nodeId: string): number | null {

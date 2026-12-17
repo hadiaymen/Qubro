@@ -90,7 +90,7 @@ export function SettingsPage() {
           <div>
             <p className="font-title text-title-sm text-primary-text">Resource mode</p>
             <p className="font-body text-body-sm text-secondary-text">
-              Concurrency and vertex budget enforced per connected browser node. Applies to new sessions and new task distributions.
+              Concurrency and vertex budget enforced per connected browser node. Applies to new sessions; a live session keeps the mode it was created with.
             </p>
             <div className="mt-gutter-md grid gap-gutter-sm sm:grid-cols-3" role="radiogroup" aria-label="Resource mode">
               {MODES.map((m) => {

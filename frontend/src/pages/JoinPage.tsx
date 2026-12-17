@@ -62,6 +62,13 @@ export function JoinPage() {
   const [uptimeSec, setUptimeSec] = useState(0);
   const [currentTask, setCurrentTask] = useState<string | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
+  const [socketConnected, setSocketConnected] = useState(false);
+  const [backgroundNotice, setBackgroundNotice] = useState<string | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const phaseRef = useRef<Phase>('loading');
+  phaseRef.current = phase;
+  const nodeRef = useRef<NodeInfo | null>(null);
+  nodeRef.current = node;
   const workerRef = useRef<Worker | null>(null);
   const joinTokenRef = useRef<string | null>(null);
   const socketRef = useRef<ReturnType<typeof getSocket> | null>(null);
@@ -111,6 +118,52 @@ export function JoinPage() {
     return () => clearInterval(t);
   }, [phase, node]);
 
+  // Mobile background handling: browsers suspend timers/workers in hidden
+  // tabs, so say so honestly, resume heartbeat + socket the moment the tab
+  // returns, and best-effort unregister on a real unload (pagehide) so the
+  // host requeues this node's tasks immediately instead of after the
+  // heartbeat timeout. A bfcache freeze (persisted) keeps the node and
+  // resumes on pageshow instead.
+  useEffect(() => {
+    const resume = () => {
+      if (phaseRef.current !== 'active') return;
+      setBackgroundNotice('This tab was backgrounded — the browser may have paused computing. Heartbeat resumed; keep this tab open and in the foreground while tasks run.');
+      if (nodeRef.current && joinTokenRef.current) {
+        void api.heartbeat(nodeRef.current.id, joinTokenRef.current).catch(() => { /* socket state shows it */ });
+      }
+      const socket = socketRef.current;
+      if (socket && !socket.connected) socket.connect();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (phaseRef.current === 'active') {
+          setBackgroundNotice('Tab backgrounded — mobile browsers may pause this node and its tasks can be redistributed. Return to this tab to resume.');
+        }
+      } else {
+        resume();
+      }
+    };
+    const onPageHide = (e: PageTransitionEvent) => {
+      if (e.persisted) return; // bfcache: pageshow will resume
+      if (phaseRef.current === 'active' && nodeRef.current && joinTokenRef.current) {
+        void api.removeNode(nodeRef.current.id, { joinToken: joinTokenRef.current }, { keepalive: true }).catch(() => { /* unload anyway */ });
+      }
+      workerRef.current?.terminate();
+      disconnectSocket();
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) resume();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, []);
+
   useEffect(() => {
     if (phase !== 'active' || !joinedAt) return;
     const t = setInterval(() => setUptimeSec(Math.floor((Date.now() - joinedAt) / 1000)), 1000);
@@ -124,8 +177,16 @@ export function JoinPage() {
 
   async function join() {
     if (!parsed || !caps || !sessionQuery.data) return;
+    // Gate BEFORE registering: a browser without Web Workers must not leave
+    // an orphan node on the host dashboard.
+    if (!caps.webWorker) {
+      setError('This browser does not support Web Workers, which Qubro needs to run workloads off the UI thread. Try a current Chrome, Edge, Firefox or Safari.');
+      setPhase('error');
+      return;
+    }
     setPhase('joining');
     setError(null);
+    let registeredNodeId: string | null = null;
     try {
       const res = await api.joinSession(parsed.sessionId, {
         joinToken: parsed.joinToken,
@@ -133,12 +194,10 @@ export function JoinPage() {
         deviceLabel: deviceLabel(),
         capabilities: caps,
       });
+      registeredNodeId = res.node.id;
       setNode(res.node);
       joinTokenRef.current = parsed.joinToken;
 
-      if (!caps.webWorker) {
-        throw new Error('This browser does not support Web Workers, which Qubro needs to run workloads off the UI thread.');
-      }
       const worker = new VertexWorker();
       workerRef.current = worker;
       worker.onmessage = (e: MessageEvent<{ ok: boolean; result?: TaskResult; taskId?: string; error?: string }>) => {
@@ -168,10 +227,24 @@ export function JoinPage() {
       // pending tasks itself via task:assigned { task, deadline }.
       const socket = getSocket({ joinToken: parsed.joinToken, nodeId: res.node.id });
       socketRef.current = socket;
+      const executingTaskIds = new Set<string>();
       socket.on(SocketEvents.taskAssigned, (payload: { task: TaskPayload; deadline?: string }) => {
+        // Assignment can be replayed after a reconnect; never execute the
+        // same task twice in this node session.
+        if (executingTaskIds.has(payload.task.taskId)) return;
+        executingTaskIds.add(payload.task.taskId);
         setCurrentTask(payload.task.taskId);
+        // Acknowledge/start the task so the backend records Running +
+        // startedAt and measures real execution time.
+        socket.emit(SocketEvents.claimTask, {
+          taskId: payload.task.taskId,
+          joinToken: parsed.joinToken,
+        });
         worker.postMessage({ task: payload.task, nodeId: res.node.id });
       });
+      socket.on('connect', () => setSocketConnected(true));
+      socket.on('disconnect', () => setSocketConnected(false));
+      socket.on('connect_error', () => setSocketConnected(false));
       socket.on(SocketEvents.sessionEnded, () => {
         setError('The host ended this session.');
         setPhase('disconnected');
@@ -179,12 +252,23 @@ export function JoinPage() {
       setJoinedAt(Date.now());
       setPhase('active');
     } catch (e) {
+      // Registration succeeded but local setup failed: unregister so the
+      // host does not wait on a node that will never take tasks.
+      if (registeredNodeId) {
+        await api.removeNode(registeredNodeId, { joinToken: parsed.joinToken }).catch(() => { /* best effort */ });
+        setNode(null);
+        joinTokenRef.current = null;
+      }
+      workerRef.current?.terminate();
+      workerRef.current = null;
       setError(e instanceof ApiError ? e.message : (e as Error).message);
       setPhase('error');
     }
   }
 
   async function disconnect() {
+    if (disconnecting) return;
+    setDisconnecting(true);
     try {
       if (node && joinTokenRef.current) await api.removeNode(node.id, { joinToken: joinTokenRef.current });
     } catch {
@@ -193,7 +277,11 @@ export function JoinPage() {
     workerRef.current?.terminate();
     workerRef.current = null;
     disconnectSocket();
+    setSocketConnected(false);
+    setCurrentTask(null);
+    setError(null);
     setPhase('disconnected');
+    setDisconnecting(false);
   }
 
   const session = sessionQuery.data;
@@ -204,8 +292,8 @@ export function JoinPage() {
   const statusPill =
     phase === 'active' ? (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-active-element px-gutter-md py-gutter-xs text-on-active-element">
-        <span aria-hidden className={cn('h-2 w-2 rounded-full bg-main-bg', online && 'compute-pulse')} />
-        <span className="font-label text-label-sm uppercase">{online ? 'Connected' : 'Offline'}</span>
+        <span aria-hidden className={cn('h-2 w-2 rounded-full bg-main-bg', online && socketConnected && 'compute-pulse')} />
+        <span className="font-label text-label-sm uppercase">{!online ? 'Offline' : socketConnected ? 'Connected' : 'Reconnecting…'}</span>
       </span>
     ) : phase === 'consent' || phase === 'joining' ? (
       <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-dashed border-secondary-border bg-secondary-panel px-gutter-md py-gutter-xs text-primary-text">
@@ -312,11 +400,23 @@ export function JoinPage() {
                   </span>
                 </div>
                 <p className="flex items-center gap-gutter-sm font-body text-body-sm text-secondary-text">
-                  <StatusDot tone={online ? 'ok' : 'bad'} />
-                  {online ? 'Connected — heartbeat every 15s' : 'Offline — tasks will be redistributed'} · Uptime{' '}
+                  <StatusDot tone={online && socketConnected ? 'ok' : 'bad'} />
+                  {!online
+                    ? 'Offline — tasks will be redistributed'
+                    : socketConnected
+                      ? 'Connected — heartbeat every 15s'
+                      : 'Socket reconnecting — tasks may be redistributed'}{' '}
+                  · Uptime{' '}
                   <span className="font-mono text-mono-sm tabular-nums">{uptime}</span>
                 </p>
               </section>
+
+              {backgroundNotice && (
+                <Alert tone="warning">
+                  {backgroundNotice}{' '}
+                  <button type="button" className="underline" onClick={() => setBackgroundNotice(null)}>Dismiss</button>
+                </Alert>
+              )}
 
               {/* Current task (binding-09) */}
               <section className="flex flex-col gap-gutter-md rounded-lg border-4 border-primary-border bg-primary-panel p-gutter-md">
@@ -386,17 +486,30 @@ export function JoinPage() {
         <footer className="flex flex-col gap-gutter-sm pt-gutter-xs">
           {phase === 'consent' && (
             <>
-              <Button size="lg" className="min-h-[48px] w-full" onClick={() => void join()}>
+              <Button size="lg" className="min-h-[48px] w-full" onClick={() => void join()} disabled={!caps?.webWorker}>
                 <Icon name="power" className="text-[18px]" /> I consent — join as a compute node
               </Button>
-              <Button variant="outline" size="lg" className="min-h-[48px] w-full" onClick={() => setPhase('disconnected')}>
+              {caps && !caps.webWorker && (
+                <p className="text-center font-body text-body-sm text-secondary-text">
+                  This browser has no Web Worker support, so it cannot join as a compute node.
+                </p>
+              )}
+              <Button
+                variant="outline"
+                size="lg"
+                className="min-h-[48px] w-full"
+                onClick={() => {
+                  setError('You declined to join. Nothing ran on this device and it was not registered with the session.');
+                  setPhase('disconnected');
+                }}
+              >
                 Decline
               </Button>
             </>
           )}
           {phase === 'active' && (
-            <Button size="lg" className="min-h-[48px] w-full" onClick={() => void disconnect()}>
-              Disconnect Node
+            <Button size="lg" className="min-h-[48px] w-full" onClick={() => void disconnect()} disabled={disconnecting}>
+              {disconnecting ? 'Disconnecting…' : 'Disconnect Node'}
             </Button>
           )}
           <p className="flex items-center justify-center gap-gutter-xs text-center font-mono text-mono-sm uppercase text-muted-text">

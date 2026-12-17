@@ -26,6 +26,25 @@ export type TaskStatus =
   | 'failed'
   | 'requeued';
 
+/**
+ * Spec (SPEC-V2 Phase 6) state names for each wire status. The lowercase
+ * wire values are the established API contract (DB enum + frontend), so
+ * they are NOT renamed: `processing` is the spec's Running state and
+ * `requeued` is its Reassigned state (a task that failed/timed out and is
+ * awaiting assignment to a node again). Use these labels for display.
+ */
+export const TASK_STATE_LABELS: Record<
+  TaskStatus,
+  'Pending' | 'Assigned' | 'Running' | 'Completed' | 'Failed' | 'Reassigned'
+> = {
+  pending: 'Pending',
+  assigned: 'Assigned',
+  processing: 'Running',
+  completed: 'Completed',
+  failed: 'Failed',
+  requeued: 'Reassigned',
+};
+
 export type NodeStatus = 'online' | 'offline' | 'busy';
 
 export type SessionStatus = 'active' | 'ended' | 'expired';
@@ -103,6 +122,34 @@ export interface TaskInfo {
   retryCount: number;
   createdAt: string;
   completedAt: string | null;
+  /** When the task was most recently assigned to a node (null if never).
+   * Optional in the type for client-side literals; the backend always sends it. */
+  assignedAt?: string | null;
+  /** When a node first claimed/started the task (null if never). */
+  startedAt?: string | null;
+  /**
+   * Measured execution time: completedAt - (startedAt ?? assignedAt),
+   * in milliseconds. Null until the task completes. Includes result
+   * transmission/validation time on the server side.
+   */
+  durationMs?: number | null;
+  /** Last failure/requeue reason, for honest progress display. */
+  lastError?: string | null;
+  /** Current acknowledgement/result deadline, when assigned or running. */
+  deadline?: string | null;
+}
+
+/** A validated task result as returned by GET /api/sessions/:id/results. */
+export interface SessionResultInfo {
+  taskId: string;
+  /** Null when the producing node record has since been removed. */
+  nodeId: string | null;
+  vertexCount: number;
+  checksum: string;
+  /** Base64-encoded Float32Array of transformed vertices. */
+  data: string;
+  validated: boolean;
+  createdAt: string;
 }
 
 /** Socket.IO event names (server -> client and client -> server). */
@@ -111,10 +158,13 @@ export const SocketEvents = {
   nodeJoined: 'node:joined',
   nodeLeft: 'node:left',
   taskAssigned: 'task:assigned',
+  taskClaimed: 'task:claimed',
   taskProgress: 'task:progress',
   taskCompleted: 'task:completed',
   taskFailed: 'task:failed',
   sessionEnded: 'session:ended',
+  /** Host stopped the computation; the session itself stays live. */
+  sessionStopped: 'session:stopped',
   heartbeat: 'node:heartbeat',
   claimTask: 'task:claim',
   submitResult: 'task:result',

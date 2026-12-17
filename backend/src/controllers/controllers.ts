@@ -21,8 +21,10 @@ export interface Controllers {
   getSession: AsyncHandler;
   joinSession: AsyncHandler;
   deleteSession: AsyncHandler;
+  stopSession: AsyncHandler;
   listNodes: AsyncHandler;
   listTasks: AsyncHandler;
+  listResults: AsyncHandler;
   createTask: AsyncHandler;
   claimTask: AsyncHandler;
   submitResult: AsyncHandler;
@@ -68,12 +70,23 @@ export function createControllers(deps: ControllerDeps): Controllers {
       res.status(204).send();
     },
 
+    // Stop the computation, keep the session (and its nodes) alive so
+    // the host can start another computation. Host token required.
+    stopSession: async (req, res) => {
+      const cancelledTasks = await deps.tasks.cancelSessionTasks(req.params.id);
+      res.json({ sessionId: req.params.id, cancelledTasks });
+    },
+
     listNodes: async (req, res) => {
       res.json({ nodes: await deps.nodes.listNodes(req.params.id) });
     },
 
     listTasks: async (req, res) => {
       res.json({ tasks: await deps.tasks.listTasks(req.params.id) });
+    },
+
+    listResults: async (req, res) => {
+      res.json({ results: await deps.tasks.listResults(req.params.id) });
     },
 
     createTask: async (req, res) => {
@@ -94,7 +107,9 @@ export function createControllers(deps: ControllerDeps): Controllers {
     heartbeat: async (req, res) => {
       const node = await deps.nodes.getNode(req.params.id);
       await deps.tasks.assertNodeInSession(node.sessionId, node.id, req.body.joinToken);
-      const updated = await deps.nodes.heartbeat(node.id);
+      const { node: updated, cameOnline } = await deps.nodes.heartbeat(node.id);
+      // A node revived by heartbeat may be able to take pending tasks.
+      if (cameOnline) await deps.tasks.dispatchPending(node.sessionId);
       res.json({ node: deps.nodes.toNodeInfo(updated) });
     },
 

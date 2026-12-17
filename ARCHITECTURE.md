@@ -32,9 +32,13 @@ TaskResults, ActivityLogs.
 - **Stack:** React 19, TypeScript, Vite, Tailwind 4, shadcn/ui (Radix primitives),
   Motion (Framer Motion successor), Three.js + React Three Fiber + Drei, Zustand,
   TanStack Query, Recharts, Lucide.
-- **Design tokens (spec §4):** bg `#080B12`, secondary `#101622`, card `#141D2A`,
-  accent `#8B7CFF`, secondary accent `#45D6C5`, text `#F5F7FF`, muted `#929DB1`,
-  border `rgba(255,255,255,0.09)`. Dark, glass cards, minimal.
+- **Tagline:** “Your Network Is Your Supercomputer.”
+- **Design tokens (binding Stitch project / SPEC-V2):** background `#252525`,
+  primary panel `#303030`, secondary panel `#383838`, highlight `#454545`,
+  primary border `#F0F0F0`, secondary border `#D5D5D5`, primary text `#F5F5F5`,
+  secondary text `#B8B8B8`, muted text `#858585`. Dark charcoal industrial
+  control-panel surfaces with thick off-white borders and rounded rectangular
+  panels; no unrelated colorful gradients.
 - **Routes:**
   - `/` — landing (product intro, live network status from backend, CTA to dashboard)
   - `/dashboard` — host dashboard (Overview / Compute Network / Model Processing /
@@ -68,11 +72,14 @@ TaskResults, ActivityLogs.
 - **Node registry:** in-memory registry (fast path for scheduling) backed by the
   `nodes` table (durability + history). Heartbeat every 15 s; a node missing 3
   heartbeats is marked offline and its unfinished tasks are requeued.
-- **Task lifecycle:** `Pending → Assigned → Processing → Completed | Failed →
-  Requeued`. Scheduler scores nodes by capability, current load, resource mode,
-  recent success rate, and latency. Dispatcher sends tasks over Socket.IO;
-  unacknowledged tasks time out and are requeued with `retryCount + 1` (max 3,
-  then `Failed` and surfaced).
+- **Task lifecycle:** `Pending → Assigned → Running → Completed | Failed`, with
+  `Reassigned` for work returned to the queue after a timeout, disconnect, or
+  invalid result. The persisted/API enum names remain `processing` for Running
+  and `requeued` for Reassigned (shared `TASK_STATE_LABELS` maps them to the
+  SPEC-V2 names without breaking existing clients). Scheduler scores nodes by
+  capability, current load, resource mode, recent success rate, and latency.
+  Dispatcher sends tasks over Socket.IO; unacknowledged tasks time out and are
+  reassigned with `retryCount + 1` (max 3, then `Failed` and surfaced).
 - **Result validation (never trust a node blindly):**
   1. Task exists, belongs to the session, is assigned to this node.
   2. Result length matches the expected vertex count.
