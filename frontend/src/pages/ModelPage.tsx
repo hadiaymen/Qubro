@@ -413,7 +413,7 @@ export function ModelPage() {
               </span>
               <div>
                 <p className="font-title text-title-sm text-on-surface">{loading ? 'Validating GLB…' : model ? 'Replace your 3D model' : 'Upload your 3D model'}</p>
-                <p className="font-body text-body-sm text-on-surface-variant">Drop a GLB file here or browse files. Binary glTF 2.0 up to 50 MB · validated locally.</p>
+                <p className="font-body text-body-sm text-on-surface-variant">Drop a GLB file here or browse files. Big, detailed models are recommended — Binary glTF 2.0, validated locally (up to 50 MB).</p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-gutter-sm">

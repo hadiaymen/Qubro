@@ -105,7 +105,7 @@ export function LandingPage() {
       <section aria-label="How QUBRO works" className="grid grid-cols-1 gap-gutter-md md:grid-cols-3">
         {(
           [
-            ['upload_file', 'Upload a GLB model', 'Binary glTF up to 50 MB, validated and parsed locally in your browser.'],
+            ['upload_file', 'Upload a GLB model', 'Big files are best — the larger and more detailed your model, the more QUBRO shines. Binary glTF, validated and parsed locally in your browser (up to 50 MB).'],
             ['qr_code_2', 'Connect devices by QR', 'Phones join the session from their browser — no install, consent first, disconnect anytime.'],
             ['memory', 'Distribute the workload', 'Vertex-transformation batches run in Web Workers; every result is checksum-verified before reassembly.'],
           ] as Array<[string, string, string]>
