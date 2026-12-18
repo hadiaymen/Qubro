@@ -71,7 +71,7 @@ test('QUBRO v5 TEST 1–13: upload hidden → CREATE → QR → minimum 3 nodes 
       await expect(host.getByText('TRIANGLE COUNT')).toBeVisible();
       await expect(host.getByText(TRIANGLES.toLocaleString('en-US'), { exact: true }).first()).toBeVisible();
       await expect(host.getByTestId('model-hidden-waiting')).toBeVisible();
-      await expect(host.getByText(/Model held internally — preview hidden/)).toBeVisible();
+      await expect(host.getByTestId('model-held-loading')).toBeVisible();
       await expect(host.getByText('e2e-sheet.glb').first()).toBeVisible();
       await expect(host.locator('canvas')).toHaveCount(0);
       await expect(host.getByLabel('Minimum connected nodes', { exact: true })).toHaveValue('1');

@@ -314,19 +314,28 @@ export function ModelPage() {
             </div>
 
             <div className="flex flex-1 flex-col items-center justify-center gap-gutter-md rounded-lg border border-dashed border-outline-variant bg-surface-container-low p-gutter-lg text-center">
-              <span className="flex h-14 w-14 items-center justify-center rounded-lg border border-outline-variant bg-surface-container text-on-surface-variant">
-                <Icon name={model ? 'check_circle' : 'upload_file'} className="text-[28px]" />
-              </span>
-              <div className="flex max-w-xl flex-col gap-gutter-xs">
-                <p className="font-title text-title-md text-on-surface">
-                  {model ? 'Model held internally — preview hidden' : 'Visualization intentionally hidden'}
-                </p>
-                <p className="font-body text-body-sm text-on-surface-variant">
-                  {model
-                    ? 'QUBRO has parsed the geometry, hierarchy, materials, and vertex layout, but will not display the original model. The first visual is the top-to-bottom reconstruction after connected nodes return validated results.'
-                    : 'Upload a supported GLB to begin. QUBRO validates and stores the parsed scene internally without rendering an original-model preview.'}
-                </p>
-              </div>
+              {model ? (
+                <span
+                  className="flex h-14 w-14 items-center justify-center"
+                  role="status"
+                  aria-label="Model loaded — waiting for distributed processing"
+                  data-testid="model-held-loading"
+                >
+                  <Icon name="progress_activity" className="animate-spin text-[40px] text-on-surface-variant" />
+                </span>
+              ) : (
+                <>
+                  <span className="flex h-14 w-14 items-center justify-center rounded-lg border border-outline-variant bg-surface-container text-on-surface-variant">
+                    <Icon name="upload_file" className="text-[28px]" />
+                  </span>
+                  <div className="flex max-w-xl flex-col gap-gutter-xs">
+                    <p className="font-title text-title-md text-on-surface">Visualization intentionally hidden</p>
+                    <p className="font-body text-body-sm text-on-surface-variant">
+                      Upload a supported GLB to begin. QUBRO validates and stores the parsed scene internally without rendering an original-model preview.
+                    </p>
+                  </div>
+                </>
+              )}
               {uploadInfo && (
                 <dl className="grid w-full max-w-xl grid-cols-1 gap-gutter-sm text-left sm:grid-cols-3">
                   {[
