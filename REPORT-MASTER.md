@@ -14,9 +14,11 @@ original specification plus v2–v5, with the deliberate supersessions
 documented in `AUDIT-MASTER.md` §8. Seven genuine gaps were found in
 this audit and fixed with regression tests. Production frontend is live
 and verified; production backend remains **BLOCKED** on the user's
-`DATABASE_URL` fix; physical-smartphone pairing remains **NOT TESTED**;
-this run's GitHub push + Vercel deploy are **pending the user's
-approval card** (see Deployment).
+`DATABASE_URL` fix; physical-smartphone pairing remains **NOT TESTED**.
+This run's fixes were **published 18 Dec 2026 ~16:33 IST**: GitHub commit
+`2de57b84`, Vercel production deployment
+`dpl_HeFuWwaCpZ7Xm9gy9EoruhXinpRJ` (READY), all routes 200 and the new
+code verified in the live bundle (see Deployment).
 
 ## What was audited
 
@@ -141,23 +143,19 @@ the suite passed, and the final clean run below is with the fixed code.
 
 ## Deployment state
 
-- **GitHub:** `hadiaymen/Qubro` `main` at `b7c5f060` (v6 docs) on top
-  of `1a5e16c5` (skinned fix) per the sync record. This run's snapshot
-  (147 paths, ~1.6 MB, UTF-8, secret-scan clean — only `.env.example`
-  placeholders) is prepared but **not pushed: the GitHub approval card
-  timed out** during this run (even the read-only head check), and per
-  instructions the step was stopped rather than looped. Next step when
-  the user is at the screen: approve the card and snapshot-push with
-  message "fix: master audit — CORS PATCH, stop computation, durable
-  results, retention pruning, live resource mode", verify head moved,
-  append the sync record.
+- **GitHub:** `hadiaymen/Qubro` `main` at `2de57b842c3d0ea0c4db3e7b7e5c9552b180388b`
+  ("audit: fix CORS PATCH, Stop Computation UI, results backfill, session
+  pruning, live resource-mode (master audit)") — pushed 18 Dec 2026 ~16:33 IST
+  with the user's approval (147 paths, ~1.6 MB, UTF-8, secret-scan clean),
+  head verified moved and the new code present remotely; sync record
+  updated (13 entries).
 - **Vercel:** production https://qubro.vercel.app verified live this
   run — `/`, `/dashboard`, `/dashboard/model`, `/settings`,
   `/join/test123` all HTTP 200, title "QUBRO — Your Network Is Your
-  Supercomputer." Current production bundle is the v6 deployment
-  (`dpl_7iJ1HzwfPdhr412671yNtky9G2gQ`); this run's frontend changes
-  deploy after the GitHub push approval. New copy ("Stop Computation",
-  live resource-mode) verified present in the local production build.
+  Supercomputer." Current production bundle is the master-audit deployment
+  (`dpl_HeFuWwaCpZ7Xm9gy9EoruhXinpRJ`, READY, built from commit
+  `2de57b84`); "Stop Computation" and live resource-mode verified present
+  in the live bundle (live `SessionPage-CgGpx2OP.js` chunk).
 - **Render backend:** https://qubro-backend.onrender.com/api/health
   timed out (30 s, HTTP 000) — still down. **Blocker: `DATABASE_URL`**
   (user is fixing the Supabase URI themselves; not touched in this
@@ -174,8 +172,9 @@ the suite passed, and the final clean run below is with the fixed code.
 1. **Production `DATABASE_URL`** — user action (Supabase Session-pooler
    URI into Render `qubro-backend` Environment). Blocks production
    sessions, QR, node registration and distributed execution.
-2. **GitHub push + Vercel deploy of this run's fixes** — pending user
-   approval card.
+2. **GitHub push + Vercel deploy of this run's fixes** — DONE 18 Dec 2026
+   ~16:33 IST (GitHub `2de57b84`, Vercel `dpl_HeFuWwaCpZ7Xm9gy9EoruhXinpRJ`,
+   READY, verified live).
 3. **Physical smartphone pairing** — NOT TESTED; needs the user's
    phones after the backend is healthy (or a local run on their
    computer/home LAN).
