@@ -22,8 +22,6 @@ services:
       # never commit the real value. See backend/README.md (DB choice).
       - key: DATABASE_URL
         sync: false
-      - key: SESSION_SECRET
-        generateValue: true
       # Exact frontend origin allowed by CORS.
       - key: FRONTEND_URL
         value: https://qubro.vercel.app

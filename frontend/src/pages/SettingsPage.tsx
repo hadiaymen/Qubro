@@ -39,8 +39,33 @@ export function SettingsPage() {
   const tasks = useQubro((s) => s.tasks);
   const [applyingWorkflow, setApplyingWorkflow] = useState(false);
   const [workflowMessage, setWorkflowMessage] = useState<string | null>(null);
+  const [modeMessage, setModeMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const limits = RESOURCE_LIMITS[resourceMode];
+
+  /**
+   * Resource mode: stored as the default for new sessions and, when this
+   * browser hosts a live session, applied to it immediately (the backend
+   * scheduler reads the mode at dispatch, so new caps govern new task
+   * assignments without disturbing in-flight tasks).
+   */
+  async function changeResourceMode(mode: ResourceMode) {
+    setResourceMode(mode);
+    setModeMessage(null);
+    if (!session || !hostToken || session.resourceMode === mode) return;
+    try {
+      const updated = await api.updateWorkflowConfig(session.id, { resourceMode: mode }, hostToken);
+      setSession(updated, undefined, undefined, useQubro.getState().joinUrl);
+      addActivity('session:workflow-updated', `Resource mode applied to live session ${updated.code}: ${mode}`);
+      setModeMessage(`Applied to live session ${updated.code} for new task assignments.`);
+    } catch (e) {
+      setError(
+        `Mode saved for new sessions, but applying it to the live session failed: ${
+          e instanceof ApiError ? e.message : (e as Error).message
+        }`,
+      );
+    }
+  }
 
   async function revokeCurrent() {
     if (!session || !hostToken) return;
@@ -112,8 +137,14 @@ export function SettingsPage() {
           <div>
             <p className="font-title text-title-sm text-on-surface">Resource mode</p>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Concurrency and vertex budget enforced per connected browser node. Applies to new sessions; a live session keeps the mode it was created with.
+              Concurrency and vertex budget enforced per connected browser node. Applies to new sessions
+              {session && hostToken
+                ? ` and, when changed here, to live session ${session.code} for new task assignments.`
+                : '; with a live hosted session, changing it here also updates that session.'}
             </p>
+            {modeMessage && (
+              <p className="mt-gutter-xs font-body text-body-sm text-on-surface-variant" role="status">{modeMessage}</p>
+            )}
             <div className="mt-gutter-md grid gap-gutter-sm sm:grid-cols-3" role="radiogroup" aria-label="Resource mode">
               {MODES.map((m) => {
                 const l = RESOURCE_LIMITS[m.value];
@@ -124,7 +155,7 @@ export function SettingsPage() {
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    onClick={() => setResourceMode(m.value)}
+                    onClick={() => void changeResourceMode(m.value)}
                     className={cn(
                       'rounded-lg border p-gutter-md text-left transition-colors duration-state-change',
                       selected
@@ -146,7 +177,7 @@ export function SettingsPage() {
             </div>
             <div className="mt-gutter-md max-w-xs">
               <Label>Mode</Label>
-              <Select value={resourceMode} onValueChange={(v) => setResourceMode(v as ResourceMode)}>
+              <Select value={resourceMode} onValueChange={(v) => void changeResourceMode(v as ResourceMode)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {MODES.map((m) => (

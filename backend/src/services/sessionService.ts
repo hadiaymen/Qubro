@@ -6,7 +6,7 @@ import {
   type DeviceInfo,
   type SessionInfo,
   type TransformDescriptor,
-  type WorkflowConfig,
+  type UpdateWorkflowConfig,
 } from '@qubro/shared';
 import { env } from '../config/env.js';
 import { ApiError } from '../middleware/errors.js';
@@ -42,7 +42,7 @@ export interface CreateSessionInput {
   preparationSeconds?: number;
 }
 
-export type UpdateWorkflowInput = Partial<WorkflowConfig>;
+export type UpdateWorkflowInput = UpdateWorkflowConfig;
 
 export interface JoinSessionInput {
   joinToken: string;
@@ -131,12 +131,15 @@ export class SessionService {
 
   /**
    * Update the SPEC-V5 workflow config (host-only; enforced by the route's
-   * host-token middleware). Allowed only while the session is live and
-   * before any task exists — once processing has started the minimum-node
-   * requirement and preparation budget that gated it must not move, so a
-   * later PATCH is a 409. The session row is locked inside the transaction
-   * (task creation takes the same lock) so a concurrent first-task create
-   * cannot slip between the task-count check and the update.
+   * host-token middleware). minimumNodes/preparationSeconds are allowed
+   * only while the session is live and before any task exists — once
+   * processing has started the minimum-node requirement and preparation
+   * budget that gated it must not move, so a later PATCH of those fields
+   * is a 409. resourceMode may change any time while live: the scheduler
+   * reads it at dispatch, so new caps apply to new assignments only.
+   * The session row is locked inside the transaction (task creation takes
+   * the same lock) so a concurrent first-task create cannot slip between
+   * the task-count check and the update.
    */
   async updateWorkflowConfig(
     sessionId: string,
@@ -144,6 +147,8 @@ export class SessionService {
   ): Promise<SessionInfo> {
     const session = await this.getSession(sessionId);
     await this.assertLive(session);
+    const locksAfterTasks =
+      input.minimumNodes !== undefined || input.preparationSeconds !== undefined;
     const updated = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${sessionId} FOR UPDATE`;
       const fresh = await tx.session.findUnique({ where: { id: sessionId } });
@@ -151,11 +156,13 @@ export class SessionService {
       if (fresh.status !== 'active' || fresh.expiresAt.getTime() <= Date.now()) {
         throw ApiError.gone('session has ended or expired');
       }
-      const taskCount = await tx.task.count({ where: { sessionId } });
-      if (taskCount > 0) {
-        throw ApiError.conflict(
-          'workflow configuration cannot be changed after processing tasks have been created',
-        );
+      if (locksAfterTasks) {
+        const taskCount = await tx.task.count({ where: { sessionId } });
+        if (taskCount > 0) {
+          throw ApiError.conflict(
+            'workflow configuration cannot be changed after processing tasks have been created',
+          );
+        }
       }
       return tx.session.update({
         where: { id: sessionId },
@@ -164,6 +171,7 @@ export class SessionService {
           ...(input.preparationSeconds !== undefined
             ? { preparationSeconds: input.preparationSeconds }
             : {}),
+          ...(input.resourceMode !== undefined ? { resourceMode: input.resourceMode } : {}),
         },
       });
     });
@@ -171,10 +179,11 @@ export class SessionService {
       sessionId,
       'session:workflow-updated',
       `workflow config updated (minimumNodes=${updated.minimumNodes}, ` +
-        `preparationSeconds=${updated.preparationSeconds})`,
+        `preparationSeconds=${updated.preparationSeconds}, resourceMode=${updated.resourceMode})`,
       {
         minimumNodes: updated.minimumNodes,
         preparationSeconds: updated.preparationSeconds,
+        resourceMode: updated.resourceMode,
       },
     );
     return toSessionInfo(updated);
@@ -185,7 +194,8 @@ export class SessionService {
    * silently lost), nodes are marked offline, clients are notified and
    * their sockets dropped. Idempotent — the conditional update means
    * concurrent callers (lazy assertLive vs the sweeper) transition once.
-   * Rows are kept for history/results; cleanup is lifecycle, not deletion.
+   * Rows are kept for history/results until the retention sweep deletes
+   * long-ended sessions (see pruneOldSessions).
    */
   async expireSession(session: Session): Promise<boolean> {
     const transitioned = await this.prisma.session.updateMany({
@@ -228,6 +238,30 @@ export class SessionService {
       if (await this.expireSession(session)) expired += 1;
     }
     return expired;
+  }
+
+  /**
+   * Retention sweep: delete ended/expired sessions whose expiry passed
+   * more than SESSION_RETENTION_HOURS ago. Nodes, tasks, results and
+   * activity rows cascade with the session, so database growth from
+   * finished sessions is bounded. Live sessions are never touched
+   * (status filter + expiresAt in the past). Returns the delete count.
+   */
+  async pruneOldSessions(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - env.sessionRetentionHours * 3_600_000);
+    const deleted = await this.prisma.session.deleteMany({
+      where: {
+        status: { in: ['ended', 'expired'] },
+        expiresAt: { lt: cutoff },
+      },
+    });
+    if (deleted.count > 0) {
+      console.log(
+        `[qubro] session:pruned deleted ${deleted.count} ended/expired session(s) ` +
+          `older than ${env.sessionRetentionHours}h`,
+      );
+    }
+    return deleted.count;
   }
 
   /**

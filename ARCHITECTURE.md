@@ -170,7 +170,7 @@ ActivityLog (id, sessionId?, type, message, meta JSON, createdAt)
 - **Frontend → Vercel** project `qubro` (`qubro.vercel.app`). Static SPA.
   Env: `VITE_API_URL`, `VITE_WS_URL`.
 - **Backend → Render** Node service (free tier). Env: `DATABASE_URL`,
-  `SESSION_SECRET`, `FRONTEND_URL`, `PORT`.
+  `FRONTEND_URL`, `PORT`.
 - **Domain honesty:** `www.qudronodes.vercel.app` is a different Vercel-assigned
   subdomain, not a user-owned custom domain. Report which hostname is actually
   live; never claim a custom domain without verification; never use

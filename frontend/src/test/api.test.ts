@@ -59,3 +59,49 @@ describe('API client QR/session safety', () => {
     vi.useRealTimers();
   });
 });
+
+describe('API client master-audit wiring', () => {
+  it('stopSession POSTs to the stop endpoint with the host token', async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({ sessionId: 'sess1', cancelledTasks: 2 }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await api.stopSession('sess1', 'host-token-123456');
+    expect(result).toEqual({ sessionId: 'sess1', cancelledTasks: 2 });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain('/api/sessions/sess1/stop');
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>)['x-host-token']).toBe('host-token-123456');
+  });
+
+  it('updateWorkflowConfig PATCHes a live resource-mode change', async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({ session: { ...session, resourceMode: 'low', minimumNodes: 1, preparationSeconds: 45 } }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const updated = await api.updateWorkflowConfig('sess1', { resourceMode: 'low' }, 'host-token-123456');
+    expect(updated.resourceMode).toBe('low');
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain('/api/sessions/sess1/workflow');
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(init.body as string)).toEqual({ resourceMode: 'low' });
+  });
+
+  it('getResults returns durable validated results for backfill', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({
+        results: [{
+          taskId: 'task1', nodeId: 'node1', vertexCount: 3, checksum: 'abc',
+          data: 'AAAA', validated: true, createdAt: new Date().toISOString(),
+        }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )));
+    const results = await api.getResults('sess1', { hostToken: 'host-token-123456' });
+    expect(results).toHaveLength(1);
+    expect(results[0].taskId).toBe('task1');
+    expect(results[0].validated).toBe(true);
+  });
+});

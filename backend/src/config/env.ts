@@ -70,9 +70,14 @@ export const env = {
   lanBackendUrl: normalizeOrigin(process.env.LAN_BACKEND_URL),
   frontendPort: num('FRONTEND_PORT', 5173, 1, 65535),
   allowLanOrigins: bool('ALLOW_LAN_ORIGINS', nodeEnv !== 'production'),
-  sessionSecret: process.env.SESSION_SECRET ?? '',
   /** Session TTL in minutes (default 120 = 2 h, spec §8 / ARCH §3). */
   sessionTtlMinutes: num('SESSION_TTL_MINUTES', 120, 1, 60 * 24 * 7),
+  /**
+   * Hours an ended/expired session (with its nodes, tasks, results and
+   * activity rows, via cascade) is kept before the sweeper deletes it.
+   * Bounds database growth; live sessions are never pruned.
+   */
+  sessionRetentionHours: num('SESSION_RETENTION_HOURS', 24, 1, 24 * 365),
   /** Heartbeat interval the clients use (seconds). */
   heartbeatIntervalSeconds: num('HEARTBEAT_INTERVAL_SECONDS', 15, 1, 3600),
   /** Missed heartbeats before a node is marked offline (default 3). */

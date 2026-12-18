@@ -65,8 +65,8 @@ Smoke check: `curl http://localhost:4000/api/health`
 | `DATABASE_URL` | yes | — | PostgreSQL connection string |
 | `FRONTEND_URL` | yes (prod) | `http://localhost:5173` | Exact CORS origin |
 | `PORT` | no | `4000` | Listen port (Render sets it) |
-| `SESSION_SECRET` | recommended | — | Reserved for signing |
 | `SESSION_TTL_MINUTES` | no | `120` | Session join-token TTL (2 h) |
+| `SESSION_RETENTION_HOURS` | no | `24` | Ended/expired sessions deleted after this many hours (cascade) |
 | `HEARTBEAT_INTERVAL_SECONDS` | no | `15` | Expected node heartbeat interval |
 | `HEARTBEAT_MISS_LIMIT` | no | `3` | Missed heartbeats → node offline + tasks requeued |
 | `TASK_ACK_TIMEOUT_MS` | no | `30000` | Unacknowledged task timeout → requeue |

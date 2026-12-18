@@ -16,9 +16,11 @@ export interface SweeperDeps {
  * Periodic cleanup sweep (every 5 s in production):
  * 1. Expired sessions are transitioned (tasks failed, nodes offline,
  *    sockets dropped) even if nobody touches them again.
- * 2. Nodes missing 3 heartbeats (default 3 × 15 s) are marked offline
+ * 2. Long-ended/expired sessions past the retention window are deleted
+ *    (cascade) so finished-session rows cannot grow the database forever.
+ * 3. Nodes missing 3 heartbeats (default 3 × 15 s) are marked offline
  *    and their unfinished tasks requeued immediately.
- * 3. Assigned/processing tasks past their deadline are requeued —
+ * 4. Assigned/processing tasks past their deadline are requeued —
  *    the DB-backed backstop for the in-memory ack timers (server
  *    restarts lose timers; deadlines survive).
  * Returns the stale-node count (existing call-site contract).
@@ -27,6 +29,7 @@ export interface SweeperDeps {
 export async function sweepOnce(deps: SweeperDeps): Promise<number> {
   if (deps.sessions) {
     await deps.sessions.cleanupExpiredSessions();
+    await deps.sessions.pruneOldSessions();
   }
   const stale = await deps.nodes.findStaleNodes();
   for (const node of stale) {

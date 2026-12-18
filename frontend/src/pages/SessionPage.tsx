@@ -103,6 +103,7 @@ export function SessionPage() {
   const setSession = useQubro((s) => s.setSession);
   const [error, setError] = useState<string | null>(null);
   const [distributing, setDistributing] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
   const [reconstructing, setReconstructing] = useState(false);
   const [localStage, setLocalStage] = useState<ProcessingStageId>('idle');
@@ -127,6 +128,49 @@ export function SessionPage() {
   useEffect(() => { if (sessionQuery.data) setSession(sessionQuery.data, joinToken); }, [sessionQuery.data, setSession, joinToken]);
   useEffect(() => { if (nodesQuery.data) setNodes(nodesQuery.data); }, [nodesQuery.data, setNodes]);
   useEffect(() => { if (tasksQuery.data) setTasks(tasksQuery.data); }, [tasksQuery.data, setTasks]);
+
+  // Durable-results fallback: reconstruction normally consumes results
+  // delivered over Socket.IO, but a host whose socket dropped (or who
+  // reloaded mid-run) can miss events. Completed tasks whose result is
+  // not in the store are backfilled from the backend's validated-results
+  // endpoint, so reconstruction cannot stall on a missed socket event.
+  const resultsBackfillRef = useRef<string>('');
+  useEffect(() => {
+    if (!id || !authed) return;
+    const missing = tasks.filter((t) => t.status === 'completed' && !results[t.id]);
+    if (missing.length === 0) return;
+    const signature = missing.map((t) => t.id).sort().join('|');
+    if (resultsBackfillRef.current === signature) return;
+    resultsBackfillRef.current = signature;
+    let cancelled = false;
+    void api
+      .getResults(id, tokens)
+      .then((durable) => {
+        if (cancelled) return;
+        const wanted = new Set(missing.map((t) => t.id));
+        for (const r of durable) {
+          if (!wanted.has(r.taskId) || !r.validated) continue;
+          useQubro.getState().addResult({
+            taskId: r.taskId,
+            sessionId: id,
+            nodeId: r.nodeId ?? '',
+            vertexCount: r.vertexCount,
+            checksum: r.checksum,
+            data: r.data,
+          });
+        }
+      })
+      .catch(() => {
+        // Backfill is best-effort; socket delivery remains the primary
+        // path and the next completed-task change retries the fetch.
+        if (resultsBackfillRef.current === signature) resultsBackfillRef.current = '';
+      });
+    return () => {
+      cancelled = true;
+    };
+    // tokens is rebuilt each render; id/authed capture its meaning.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, authed, tasks, results]);
 
   const createNewSession = useMutation({
     mutationFn: () => api.createSession({
@@ -341,7 +385,7 @@ export function SessionPage() {
         throw new Error('Parsed geometry layout is incomplete; reload the GLB before processing.');
       }
       const vertexCount = model.stats.vertices;
-      // Batch size follows the mode this session was CREATED with: that is
+      // Batch size follows the session's current resource mode: that is
       // the per-node vertex cap the scheduler enforces for the session.
       const limits = RESOURCE_LIMITS[current?.resourceMode ?? resourceMode];
       const batches = splitBatches(vertexCount, limits.maxVerticesInFlightPerNode);
@@ -424,6 +468,52 @@ export function SessionPage() {
     }
   }
 
+  /**
+   * Stop the computation without ending the session (SPEC-V2 Phase 3):
+   * unfinished tasks are cancelled by the backend, nodes stay connected
+   * and the join link keeps working. One run per session by design, so
+   * another processing run needs a new session — the confirm says so.
+   */
+  async function stopComputation() {
+    if (!id || !hostToken || stopping) return;
+    if (!window.confirm('Stop this computation? Unfinished tasks will be cancelled; connected nodes and the join link stay live. Another processing run needs a new session.')) return;
+    setStopping(true);
+    try {
+      const res = await api.stopSession(id, hostToken);
+      addActivity('session:stopped', `Computation stopped; ${res.cancelledTasks} unfinished task(s) cancelled`);
+      setLocalStage('idle');
+      setError(null);
+      await tasksQuery.refetch();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : (e as Error).message);
+    } finally {
+      setStopping(false);
+    }
+  }
+
+  /**
+   * Resource mode: stored as the default for new sessions and, when this
+   * browser hosts the live session, applied to it immediately — the
+   * backend scheduler reads the mode at dispatch, so new caps govern new
+   * assignments without disturbing in-flight tasks.
+   */
+  async function changeResourceMode(mode: ResourceMode) {
+    setResourceMode(mode);
+    if (!id || !hostToken || !current || current.resourceMode === mode) return;
+    try {
+      const updated = await api.updateWorkflowConfig(id, { resourceMode: mode }, hostToken);
+      setSession(updated, undefined, undefined, storedJoinUrl);
+      addActivity('session:workflow-updated', `Resource mode applied to live session: ${mode}`);
+      setError(null);
+    } catch (e) {
+      setError(
+        `Mode saved for new sessions, but applying it to the live session failed: ${
+          e instanceof ApiError ? e.message : (e as Error).message
+        }`,
+      );
+    }
+  }
+
   async function disconnectNode(nodeId: string, label: string) {
     if (!hostToken) return;
     if (!window.confirm(`Disconnect ${label}? Its unfinished tasks will be redistributed to other connected nodes.`)) return;
@@ -480,7 +570,7 @@ export function SessionPage() {
             type="button"
             role="radio"
             aria-checked={resourceMode === m.value}
-            onClick={() => setResourceMode(m.value)}
+            onClick={() => void changeResourceMode(m.value)}
             className={cn(
               'rounded-sm px-3 py-1.5 font-label text-label-md transition-colors duration-state-change',
               resourceMode === m.value ? 'bg-surface-container text-on-surface shadow-sm' : 'text-on-surface-variant hover:text-on-surface',
@@ -497,13 +587,22 @@ export function SessionPage() {
         per node in the selected mode. This session runs as {current.resourceMode} (
         {RESOURCE_LIMITS[current.resourceMode].maxConcurrentTasksPerNode} tasks,{' '}
         {formatNumber(RESOURCE_LIMITS[current.resourceMode].maxVerticesInFlightPerNode)} vertices in flight per node);
-        changing the mode here applies to the next new session.
+        changing the mode here applies to this live session&apos;s new task assignments and to new sessions.
       </p>
     </div>
   );
 
   const startDisabled =
     distributing || applyingWorkflow || !model || !hostToken || tasks.length > 0 || !minimumMet;
+  const activeTaskCount = tasks.filter(
+    (t) => t.status === 'pending' || t.status === 'assigned' || t.status === 'processing' || t.status === 'requeued',
+  ).length;
+  const stopButton = hostToken && activeTaskCount > 0 ? (
+    <Button variant="destructive" onClick={() => void stopComputation()} disabled={stopping}>
+      <Icon name="cancel" className="text-[18px]" />{' '}
+      {stopping ? 'Stopping…' : 'Stop Computation'}
+    </Button>
+  ) : null;
   const startButton = (
     <Button onClick={() => void startDistribution()} disabled={startDisabled}>
       <Icon name="play_arrow" className="text-[18px]" />{' '}
@@ -874,6 +973,7 @@ export function SessionPage() {
                 </p>
                 <div className="flex flex-wrap items-center gap-gutter-sm pt-gutter-xs">
                   {startButton}
+                  {stopButton}
                   <Button variant="outline" onClick={() => { void tasksQuery.refetch(); void nodesQuery.refetch(); }}>
                     <Icon name="refresh" className="text-[18px]" /> Refresh
                   </Button>
@@ -1130,6 +1230,7 @@ export function SessionPage() {
             </div>
             <div className="flex flex-wrap gap-gutter-sm">
               {startButton}
+              {stopButton}
               <Button variant="destructive" onClick={() => void revoke()} disabled={!hostToken}>
                 <Icon name="block" className="text-[18px]" /> Revoke session
               </Button>

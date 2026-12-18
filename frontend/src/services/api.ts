@@ -14,7 +14,7 @@ import {
   type SessionResultInfo,
   type TaskInfo,
   type TransformDescriptor,
-  type WorkflowConfig,
+  type UpdateWorkflowConfig,
 } from '@qubro/shared';
 
 /**
@@ -174,8 +174,12 @@ export interface CreateSessionRequest {
   preparationSeconds?: number;
 }
 
-/** PATCH workflow config — provide at least one field. */
-export type UpdateWorkflowConfigRequest = Partial<WorkflowConfig>;
+/**
+ * PATCH workflow config — provide at least one field. minimumNodes /
+ * preparationSeconds lock once tasks exist; resourceMode may change on a
+ * live session (applies to new task assignments).
+ */
+export type UpdateWorkflowConfigRequest = UpdateWorkflowConfig;
 
 export interface CreateSessionResponse {
   session: SessionInfo;

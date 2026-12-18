@@ -99,7 +99,6 @@ Never commit the real value; `.env.example` files list names only.
   | Name | Notes |
   |---|---|
   | `DATABASE_URL` | **Missing — user must set it (see above)** |
-  | `SESSION_SECRET` | Long random value generated at service creation; never committed |
   | `FRONTEND_URL` | `https://qubro.vercel.app` (exact CORS origin) |
   | `SESSION_TTL_MINUTES` | `120` |
   | `NODE_ENV` | `production` |

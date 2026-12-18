@@ -89,10 +89,17 @@ export const updateWorkflowSchema = z
   .object({
     minimumNodes: minimumNodesSchema.optional(),
     preparationSeconds: preparationSecondsSchema.optional(),
+    resourceMode: z.enum(['low', 'balanced', 'high']).optional(),
   })
-  .refine((d) => d.minimumNodes !== undefined || d.preparationSeconds !== undefined, {
-    message: 'provide minimumNodes and/or preparationSeconds',
-  });
+  .refine(
+    (d) =>
+      d.minimumNodes !== undefined ||
+      d.preparationSeconds !== undefined ||
+      d.resourceMode !== undefined,
+    {
+      message: 'provide minimumNodes, preparationSeconds and/or resourceMode',
+    },
+  );
 
 export const joinSessionSchema = z.object({
   joinToken: z.string().min(10).max(200),

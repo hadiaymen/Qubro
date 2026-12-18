@@ -73,7 +73,7 @@ export function createQubroServer(prisma: PrismaClient = getPrisma()): QubroServ
   app.use(
     cors({
       origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
-      methods: ['GET', 'POST', 'DELETE'],
+      methods: ['GET', 'POST', 'PATCH', 'DELETE'],
       allowedHeaders: ['Content-Type', 'x-host-token', 'x-join-token'],
     }),
   );

@@ -111,8 +111,8 @@ opens). The `vision_bundle` chunk (~131 KB) comes from Drei.
 - Host tokens live in `sessionStorage`: opening a session URL in a new tab
   shows an honest "token missing" message instead of the session. The loaded
   GLB model is in-memory only, so a full reload loses it.
-- `lucide-react` remains in `package.json`, now unused (the design uses
-  Material Symbols).
+- Icons are Material Symbols (binding design); unused `lucide-react` and
+  `motion` dependencies were removed in the 18 Dec 2026 master audit.
 - `npm install` at the repo root is the supported install; plain
   `npm install` inside `frontend/` needed `--legacy-peer-deps` (npm 10 arborist
   bug with vitest peer deps) and `file:../shared` for `@qubro/shared`.

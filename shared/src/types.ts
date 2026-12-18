@@ -99,6 +99,16 @@ export interface WorkflowConfig {
   preparationSeconds: number;
 }
 
+/**
+ * PATCH /api/sessions/:id/workflow body. minimumNodes/preparationSeconds
+ * lock once processing tasks exist; resourceMode may change any time
+ * while the session is live (the scheduler reads it at dispatch, so new
+ * caps apply to new assignments without disturbing in-flight tasks).
+ */
+export interface UpdateWorkflowConfig extends Partial<WorkflowConfig> {
+  resourceMode?: ResourceMode;
+}
+
 export interface SessionInfo {
   id: string;
   code: string; // e.g. QUBRO-82941
