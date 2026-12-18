@@ -329,7 +329,7 @@ export function ModelPage() {
                     <Icon name="upload_file" className="text-[28px]" />
                   </span>
                   <div className="flex max-w-xl flex-col gap-gutter-xs">
-                    <p className="font-title text-title-md text-on-surface">Visualization intentionally hidden</p>
+                    <p className="font-title text-title-md text-on-surface">Upload GLB file</p>
                     <p className="font-body text-body-sm text-on-surface-variant">
                       Upload a supported GLB to begin. QUBRO validates and stores the parsed scene internally without rendering an original-model preview.
                     </p>
