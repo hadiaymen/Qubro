@@ -235,7 +235,7 @@ describe('reconstructScene (SPEC-V5 §4 geometry preservation)', () => {
     );
   });
 
-  it('refuses skinned/morph scenes instead of silently corrupting them', () => {
+  it('refuses raw unbaked skinned/morph scenes instead of silently corrupting them', () => {
     const scene = new THREE.Group();
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
@@ -243,8 +243,10 @@ describe('reconstructScene (SPEC-V5 §4 geometry preservation)', () => {
     skinned.name = 'Hero';
     scene.add(skinned);
     const { vertices, layout } = extract(scene);
+    // Parsed GLBs are baked at parse time and never reach reconstruction
+    // like this; a hand-built unbaked scene must still be refused.
     expect(() => reconstructScene(scene, layout, vertices)).toThrow(
-      /Cannot reconstruct.*Skinned/,
+      /Cannot reconstruct.*not baked to a static pose.*skinned-mesh \(Hero\)/,
     );
   });
 });

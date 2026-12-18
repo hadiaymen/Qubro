@@ -22,7 +22,10 @@ import {
  *    world matrix from the geometry layout, so nested translated /
  *    rotated / scaled nodes reconstruct exactly where they were.
  *  - Skinned meshes, morph targets and instanced meshes are refused with
- *    a clear error instead of being silently corrupted. Point/line
+ *    a clear error instead of being silently corrupted. Parsed GLBs
+ *    never reach here in that state — parseGlb bakes skinned/morph
+ *    geometry to the static pose first — so this guards scenes built
+ *    elsewhere whose layout vertices were not baked. Point/line
  *    primitives are preserved untouched (they were reported as
  *    unsupported at parse time and never sent to the nodes).
  */
@@ -142,8 +145,11 @@ export function reconstructScene(
     (f) => f.kind === 'skinned-mesh' || f.kind === 'morph-targets' || f.kind === 'instanced-mesh',
   );
   if (blockers.length > 0) {
+    const detail = blockers
+      .map((b) => `${b.kind}${b.meshNames?.length ? ` (${b.meshNames.join(', ')})` : ''}`)
+      .join('; ');
     throw new ReconstructionError(
-      `Cannot reconstruct this model faithfully: ${blockers.map((b) => b.message).join(' ')}`,
+      `Cannot reconstruct this model faithfully: it contains geometry that was not baked to a static pose at parse time: ${detail}.`,
     );
   }
 

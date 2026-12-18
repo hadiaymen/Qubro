@@ -96,6 +96,7 @@ export function ModelPage() {
   const uploadSeqRef = useRef(0);
 
   const unsupportedFeatures = model?.stats.unsupportedFeatures ?? [];
+  const notices = model?.stats.notices ?? [];
   const canCreate = Boolean(model && unsupportedFeatures.length === 0 && transformIsFinite(transform));
 
   async function resetExistingSession() {
@@ -181,6 +182,7 @@ export function ModelPage() {
         comparison: null,
       });
       const unsupported = parsed.stats.unsupportedFeatures ?? [];
+      const parsedNotices = parsed.stats.notices ?? [];
       setChecks({
         fileType: 'pass',
         size: 'pass',
@@ -193,7 +195,9 @@ export function ModelPage() {
         sizeBytes,
         status: unsupported.length
           ? 'Parsed · unsupported features must be resolved'
-          : 'Validated · held internally, preview hidden',
+          : parsedNotices.length
+            ? 'Validated · static pose baked, preview hidden'
+            : 'Validated · held internally, preview hidden',
       });
       if (unsupported.length) {
         setError(`Unsupported GLB features detected: ${unsupported.join('; ')}`);
@@ -286,6 +290,14 @@ export function ModelPage() {
         </Alert>
       )}
       {warning && <Alert tone="warning">{warning}</Alert>}
+      {notices.length > 0 && (
+        <Alert tone="info">
+          {notices.join(' ')}
+          <span className="mt-gutter-xs block font-mono text-mono-sm text-on-surface-variant">
+            CREATE is enabled — the static pose is what connected nodes will process and what reconstruction will show.
+          </span>
+        </Alert>
+      )}
 
       <div className="grid flex-1 grid-cols-1 gap-gutter-lg lg:grid-cols-12">
         <section className="flex flex-col gap-gutter-md lg:col-span-8">
@@ -349,7 +361,7 @@ export function ModelPage() {
             </div>
 
             <p className="font-body text-body-sm text-on-surface-variant">
-              Supported subset: static triangle meshes with VEC3 positions. Hierarchy, indexed/shared geometry, materials, textures, UVs, and normals are preserved during reconstruction. Skinned meshes, morph targets, animation-driven deformation, non-triangle primitives, Draco, and meshopt are detected and reported instead of being silently corrupted.
+              Supported subset: triangle meshes with VEC3 positions, including skinned and animated models — those are baked to their static pose for processing (animations are not played), and morph targets are baked at their default weights. Hierarchy, indexed/shared geometry, materials, textures, UVs, and normals are preserved during reconstruction. Non-triangle primitives, instanced meshes, Draco, and meshopt are detected and reported instead of being silently corrupted.
             </p>
           </div>
 

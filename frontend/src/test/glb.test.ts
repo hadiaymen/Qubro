@@ -113,6 +113,7 @@ describe('GLB geometry layout + unsupported features (SPEC-V5 §4)', () => {
     // Column-major translation lives in elements 12..14.
     expect(entry.matrixWorld.slice(12, 15)).toEqual([10, 2, -3]);
     expect(parsed.stats.unsupportedFeatures).toEqual([]);
+    expect(parsed.stats.notices).toEqual([]);
     expect(parsed.scene).toBeTruthy();
   });
 
@@ -162,9 +163,11 @@ describe('GLB geometry layout + unsupported features (SPEC-V5 §4)', () => {
     expect(parsed.geometryLayout[0].meshName).toBe('TriMesh');
     expect(parsed.stats.unsupportedFeatures.join(' ')).toMatch(/Point\/line/);
     expect(parsed.stats.unsupportedFeatures.join(' ')).toContain('PointCloud');
+    // Non-triangle primitives remain genuine blockers, not notices.
+    expect(parsed.stats.notices).toEqual([]);
   });
 
-  it('reports animation clips instead of silently dropping them', async () => {
+  it('reports animation clips as a static-pose notice, not a blocker', async () => {
     const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
     const indices = new Uint16Array([0, 1, 2]);
     const times = new Float32Array([0, 1]);
@@ -205,7 +208,11 @@ describe('GLB geometry layout + unsupported features (SPEC-V5 §4)', () => {
     );
     const parsed = await parseGlb(glb);
     expect(parsed.stats.animations).toBe(1);
-    expect(parsed.stats.unsupportedFeatures.join(' ')).toMatch(/Animation clip/);
+    // Animations are not played; the static pose is processed. That is
+    // information for the user, not a CREATE blocker.
+    expect(parsed.stats.unsupportedFeatures).toEqual([]);
+    expect(parsed.stats.notices.join(' ')).toMatch(/Animation clip/);
+    expect(parsed.stats.notices.join(' ')).toMatch(/static pose/);
   });
 
   it('detects skinned, morph, instanced, point and line objects in a scene', () => {
@@ -249,5 +256,12 @@ describe('GLB geometry layout + unsupported features (SPEC-V5 §4)', () => {
     expect(byKind['non-triangle-primitive'].count).toBe(2);
     expect(byKind['animations'].count).toBe(2);
     expect(byKind['unsupported-required-extension'].meshNames).toEqual(['EXT_unknown']);
+    // Bakeable/static-pose features inform; the rest block CREATE.
+    expect(byKind['skinned-mesh'].severity).toBe('notice');
+    expect(byKind['morph-targets'].severity).toBe('notice');
+    expect(byKind['animations'].severity).toBe('notice');
+    expect(byKind['instanced-mesh'].severity).toBe('blocking');
+    expect(byKind['non-triangle-primitive'].severity).toBe('blocking');
+    expect(byKind['unsupported-required-extension'].severity).toBe('blocking');
   });
 });
