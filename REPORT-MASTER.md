@@ -186,3 +186,34 @@ the suite passed, and the final clean run below is with the fixed code.
 No fake data, simulated computing, or decorative QR was introduced;
 every capability the UI claims is real, and every limitation above is
 labelled as such in the interface.
+
+## Addendum — production backend brought up on petro-db (18 Dec 2026)
+
+The user declined both the paid Render Postgres and Supabase, and
+explicitly chose to share the existing free Render Postgres
+**petro-db** temporarily ("Use PETRO's database (free, temporary)",
+18 Dec 2026 16:39 IST).
+
+- **Backup first:** fresh full `pg_dump` of petro-db taken before any
+  change: `petro-db-backup-2026-12-18-pre-qubro.sql` (44,225 bytes,
+  19 tables, 19 COPY blocks) in `~/workspace/research/backend-audit/`.
+- **Schema isolation:** QUBRO's `DATABASE_URL` on Render service
+  `qubro-backend` uses petro-db's internal connection string with
+  `schema=qubro`. `prisma migrate deploy` created 7 tables in the new
+  `qubro` schema; PETRO's `public` schema still has exactly its 19
+  tables, untouched.
+- **Backend live:** deploy `dep-dciha53l550s738uvka0` reached `live`;
+  `GET https://qubro-backend.onrender.com/api/health` returns
+  `{"status":"ok","db":"ok"}` (HTTP 200).
+- **Production session/QR verified:** https://qubro.vercel.app loads
+  (200); `POST /api/sessions` created a real session (201) whose
+  join URL origin is `https://qubro.vercel.app` with a `/join/` path;
+  the test session was terminated via the API and test rows removed
+  (0 sessions remain).
+- **PETRO unharmed:** `https://petro-zqb6.onrender.com/health` 200 and
+  `/api/public/config` returns real production data.
+- **Caveat (exact):** petro-db is a free Render Postgres scheduled for
+  suspension on **3 Jan 2027** (expires 2027-01-03); QUBRO's backend
+  will stop working then unless the database is moved or upgraded
+  before that date. Physical-smartphone pairing remains NOT TESTED and
+  is the user's next step now that the backend is healthy.
