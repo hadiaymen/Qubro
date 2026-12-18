@@ -157,10 +157,19 @@ credentials or data were involved.
 ## Deployment
 
 - GitHub: `https://github.com/hadiaymen/Qubro`, branch `main`, snapshot
-  push, commit **[to fill after push]**.
-- Vercel: project `qubro`, production deployment **[to fill after
-  deploy]**, `https://qubro.vercel.app` verified live with routes
-  returning 200 and the new static-pose copy present.
+  push, commit `1a5e16c5b30adf616046812cf0d4b50f919a111a`
+  ("fix: bake skinned/animated GLBs to static pose so CREATE is
+  enabled"), pushed 18 December 2026 after the user approved the
+  write card; remote head and the new
+  `tests/e2e/skinned-static-pose.spec.ts` verified on GitHub.
+- Vercel: project `qubro`, production deployment
+  `dpl_7iJ1HzwfPdhr412671yNtky9G2gQ` (READY, target production,
+  aliased to `https://qubro.vercel.app`), built from commit
+  `1a5e16c5`. Verified live 18 December 2026: routes `/`,
+  `/dashboard`, `/dashboard/model`, `/settings`, and `/join/test123`
+  all returned HTTP 200, and the live ModelPage/glb chunks contain
+  the new static-pose copy ("Validated · static pose baked, preview
+  hidden").
 
 ## Remaining limitations
 
